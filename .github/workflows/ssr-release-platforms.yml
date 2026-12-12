@@ -33,6 +33,13 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.15.1 --activate
 
+      - name: Provide scalable fonts for Canvas2D text checks
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          test -s /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+
       - name: Install locked dependencies without lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
 
