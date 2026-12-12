@@ -6,6 +6,6 @@ contact_links:
   - name: Documentation
     url: https://sixtyfold.dev/en/docs
     about: Read the installation, API, framework, performance, and troubleshooting guides.
-  - name: Commercial licensing and support
-    url: https://sixtyfold.dev/en/commercial-terms
-    about: Review commercial license options and support information.
+  - name: MIT License
+    url: https://github.com/60fold/components-js/blob/main/LICENSE.md
+    about: Read the license for Sixtyfold Components, including redistribution requirements.

@@ -1,8 +1,8 @@
 {
   "name": "@sixtyfold/solid",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "SolidJS adapters for Sixtyfold line and stock charts.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
   "type": "module",
   "sideEffects": false,

@@ -74,15 +74,15 @@ A regression test asserts the worst-case search stays inside that budget.
 ## Resources and prompts
 
 The server exposes a compact package catalog, typed-array ownership guidance,
-performance guidance, minimal licensing guardrails at
+performance guidance, MIT licensing information at
 `sixtyfold://guides/licensing`, and package-specific API resources under
 `sixtyfold://`. User-selectable prompts cover adding, tuning, and reviewing a
 Sixtyfold integration.
 
-The bundled licensing resource identifies the public licence and the point at
-which commercial terms are required. It deliberately leaves plans, prices,
-scope, refunds, support, and version coverage to the live pricing and legal
-pages. Reading it makes no network request.
+The licensing resource explains commercial use and redistribution under the
+MIT License, including the notices to preserve with copies. Read each installed
+package’s `LICENSE` file for the terms of that version. The resource is bundled
+locally and makes no network request.
 
 The bundled API inventory is generated from the same declaration files shipped
 by the component packages. CI fails when it drifts from those public entry
@@ -109,9 +109,7 @@ Review that host separately before supplying proprietary code or data.
 
 ## Licensing
 
-This package is source-available under the
-[PolyForm Noncommercial License 1.0.0](./LICENSE).
-
-For current licensing, commercial terms, and prices, see
-[Licensing and Commercial Terms](https://sixtyfold.dev/en/commercial-terms)
-and [Pricing](https://sixtyfold.dev/en/pricing).
+This package is free and open source under the [MIT License](./LICENSE).
+You can use, modify, and redistribute it in personal and commercial projects.
+Include the copyright and permission notices in all copies or substantial
+portions of the software.

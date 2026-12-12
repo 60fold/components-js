@@ -975,18 +975,12 @@ export function diagnoseChart(input: {
 
 export const LICENSING_GUIDE = `# Sixtyfold licensing
 
-This bundled resource provides guardrails only. It is not a copy of the commercial terms and must not be used to infer current plans, prices, scope, refunds, support, or version coverage.
+Sixtyfold Components and this local MCP server are free and open source under the MIT License.
 
-- Public Sixtyfold packages are source-available under the PolyForm Noncommercial License 1.0.0, not OSI-approved open source.
-- Separate Sixtyfold terms permit non-production commercial development and testing; obtain the required license before Production Use or Commercial Redistribution.
-- The packages and local MCP server implement no account, activation key, or runtime phone-home check.
-
-Use the live website as the authoritative source:
-
-- Pricing: sixtyfold.dev/en/pricing
-- Licensing and Commercial Terms: sixtyfold.dev/en/commercial-terms
-
-Reading this resource performs no network request. Open the links separately for current information.
+- You can use, modify, and redistribute the software in personal and commercial projects, including proprietary applications and production deployments, without a license fee.
+- Include the copyright and permission notices in all copies or substantial portions of the software, including browser bundles. Retain applicable third-party notices.
+- The software is provided as is, without warranty. No account or activation key is required.
+- Read the LICENSE file in each installed package for the full terms that apply to that version. Earlier releases may have different terms.
 `;
 
 export const PERFORMANCE_GUIDE = `# Sixtyfold performance baseline
