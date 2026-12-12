@@ -2,7 +2,7 @@
   "name": "@sixtyfold/themes",
   "version": "1.0.2",
   "description": "Immutable chart appearance presets for Sixtyfold Charts.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
   "type": "module",
   "types": "./dist/index.d.ts",

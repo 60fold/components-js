@@ -2,7 +2,7 @@
   "name": "@sixtyfold/ssr",
   "version": "1.0.2",
   "description": "Server-side Canvas2D rendering for Sixtyfold line and stock charts.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
   "type": "module",
   "types": "./dist/index.d.ts",

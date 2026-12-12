@@ -4,27 +4,24 @@ Thank you for considering a contribution to Sixtyfold Components.
 
 ## Licensing model
 
-Sixtyfold Components is a source-available commercial product of
-**Different Planet - Unipessoal Lda.** The public repository is licensed under the
-[PolyForm Noncommercial License 1.0.0](https://github.com/60fold/components-js/blob/main/LICENSE.md),
-and Different Planet - Unipessoal Lda. also offers the product under separate
-commercial and proprietary licenses at [https://sixtyfold.dev](https://sixtyfold.dev).
-
-Contributions accepted into this repository can therefore be used in both the
-public noncommercial edition and commercially licensed editions.
+Sixtyfold Components is a free and open-source project of
+**Different Planet - Unipessoal Lda.** The [MIT License](./LICENSE.md) permits
+personal and commercial use, modification, and redistribution. Include the
+copyright and permission notices in all copies or substantial portions of the
+software.
 
 ## Contributor agreement
 
 Before a pull request can be merged, every contributor must read and accept the
-[Sixtyfold Contributor License Agreement Version 1.0](./CONTRIBUTOR_LICENSE_AGREEMENT.md).
+[Sixtyfold Contributor License Agreement Version 1.1](./CONTRIBUTOR_LICENSE_AGREEMENT.md).
 You retain ownership of your work. The agreement gives Different Planet - Unipessoal Lda. the
 rights needed to modify, distribute, sublicense, and relicense the contribution
-under the Project’s public and commercial terms.
+under the MIT License or other terms, including commercial or proprietary terms.
 
 Accept the agreement by leaving this statement checked in the pull-request
 description:
 
-> I accept the Sixtyfold Contributor License Agreement Version 1.0 for this
+> I accept the Sixtyfold Contributor License Agreement Version 1.1 for this
 > contribution.
 
 The repository’s CLA check verifies that the pull request contains that exact
@@ -46,8 +43,7 @@ for a separate corporate authorization before merging the contribution.
 - Preserve worker/main-thread/SSR parity for chart packages and the documented
   architecture of the package being changed.
 - Do not commit credentials, private data, generated data artifacts, or
-  material copied from a source whose license is incompatible with both public
-  and commercial distribution.
+  material whose terms are incompatible with distribution under the MIT License.
 - Identify every third-party source and its license in the pull request.
 
 ## Before opening an issue
@@ -96,6 +92,5 @@ A pull request should explain:
 - performance measurements for changes to hot rendering or data paths; and
 - the source and license of any incorporated third-party material.
 
-By accepting a contribution, Different Planet - Unipessoal Lda. does not promise that the
-change will remain in future versions or that it will be distributed under
-every available Sixtyfold license.
+Accepting a contribution does not commit Different Planet - Unipessoal Lda. to
+including it in future versions.

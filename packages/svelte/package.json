@@ -2,7 +2,7 @@
   "name": "@sixtyfold/svelte",
   "version": "1.0.2",
   "description": "Svelte adapters for Sixtyfold line and stock charts.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
   "type": "module",
   "sideEffects": false,

@@ -61,9 +61,7 @@ Renderer failures are terminal and require remounting the component.
 
 ## Licensing
 
-This package is source-available under the
-[PolyForm Noncommercial License 1.0.0](./LICENSE).
-
-For current licensing, commercial terms, and prices, see
-[Licensing and Commercial Terms](https://sixtyfold.dev/en/commercial-terms)
-and [Pricing](https://sixtyfold.dev/en/pricing).
+This package is free and open source under the [MIT License](./LICENSE).
+You can use, modify, and redistribute it in personal and commercial projects.
+Include the copyright and permission notices in all copies or substantial
+portions of the software.

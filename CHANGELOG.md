@@ -4,6 +4,12 @@
 
 Changes since 1.0.2. No public API changes.
 
+### Licensing
+
+- Release Sixtyfold Components and the local MCP server under the MIT License.
+  The bundled `sixtyfold://guides/licensing` resource explains commercial use,
+  redistribution, and the notices to include with copies.
+
 ### Performance
 
 - Keep the Line streaming LOD hierarchy current by summarizing only the appended

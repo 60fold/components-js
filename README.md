@@ -5,7 +5,7 @@ and financial markets.**
 
 [![npm: line](https://img.shields.io/npm/v/%40sixtyfold%2Fline?label=line)](https://www.npmjs.com/package/@sixtyfold/line)
 [![npm: stock](https://img.shields.io/npm/v/%40sixtyfold%2Fstock?label=stock)](https://www.npmjs.com/package/@sixtyfold/stock)
-[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-2f5f9f)](./LICENSE.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2f5f9f)](./LICENSE.md)
 
 ## Charts
 
@@ -132,7 +132,7 @@ transfers the typed-array buffers, so generate fresh arrays before installing
 the same workload into another chart.
 
 See [sixtyfold.dev](https://sixtyfold.dev) for product documentation, live
-examples, commercial licensing, and support.
+examples, and support.
 
 ## Development
 
@@ -174,14 +174,14 @@ Report suspected vulnerabilities privately as described in
 
 ## Licensing
 
-Sixtyfold Components is source-available under the
-[PolyForm Noncommercial License 1.0.0](./LICENSE.md).
+Sixtyfold Components is free and open source under the [MIT License](./LICENSE.md).
+You can use, modify, and redistribute it in personal and commercial projects,
+including proprietary applications. Include the copyright and permission
+notices in all copies or substantial portions of the software. Retain any
+applicable third-party notices when bundling the packages.
 
-For current licensing, commercial terms, and prices, see
-[Licensing and Commercial Terms](https://sixtyfold.dev/en/commercial-terms)
-and [Pricing](https://sixtyfold.dev/en/pricing).
+For an earlier release, check the `LICENSE` file shipped with that version.
 
 Contributions require acceptance of the
-[Sixtyfold Contributor License Agreement](./CONTRIBUTOR_LICENSE_AGREEMENT.md),
-which permits accepted contributions to be used in both public noncommercial
-and commercial editions. See [CONTRIBUTING.md](./CONTRIBUTING.md).
+[Sixtyfold Contributor License Agreement](./CONTRIBUTOR_LICENSE_AGREEMENT.md).
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for details.

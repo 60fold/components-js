@@ -1,6 +1,6 @@
 # Sixtyfold Contributor License Agreement
 
-Version 1.0 — effective 20 July 2026
+Version 1.1 — effective 12 December 2026
 
 This Contributor License Agreement (the **Agreement**) is between you and
 **Different Planet - Unipessoal Lda.** (the **Company**) and covers every Contribution that
@@ -40,11 +40,10 @@ multiple tiers of sublicensees, to:
   Project or another product or service.
 
 The Company may license or relicense your Contribution and its derivative works
-under any terms it chooses, including public, source-available, open-source,
-commercial, or proprietary terms, and may charge fees for those licenses. In
-particular, the Company may include your Contribution in both the publicly
-available PolyForm Noncommercial edition of Sixtyfold Components and commercially
-licensed editions.
+under any terms it chooses, including public, open-source, commercial, or
+proprietary terms, and may charge fees for those licenses. In particular,
+the Company may include your Contribution in Sixtyfold Components under the
+MIT License.
 
 Nothing in this Agreement requires the Company to make your Contribution or its
 derivative works publicly available.
@@ -101,7 +100,7 @@ agency relationship between you and the Company.
 
 You accept this Agreement by submitting a pull request or other Contribution
 with an explicit affirmation that you accept **Sixtyfold Contributor License
-Agreement Version 1.0**. Electronic acceptance has the same intended effect as
+Agreement Version 1.1**. Electronic acceptance has the same intended effect as
 a written signature.
 
 You may stop making Contributions at any time. The licenses already granted for

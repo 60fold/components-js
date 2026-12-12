@@ -14,11 +14,8 @@ import {
 } from "./release-utils.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const expectedLicense = "PolyForm-Noncommercial-1.0.0";
-const expectedPackageLicense = `PolyForm Noncommercial License 1.0.0
-https://polyformproject.org/licenses/noncommercial/1.0.0
-
-Required Notice: Copyright 2026 Different Planet - Unipessoal Lda.`;
+const expectedLicense = "MIT";
+const expectedPackageLicense = (await readFile(path.join(repoRoot, "LICENSE.md"), "utf8")).trim();
 const packagesWithBundledHelpers = new Set([
   "@sixtyfold/core",
   "@sixtyfold/line",
@@ -274,7 +271,7 @@ async function inspectArchive(archivePath, sourceManifest, workspaceVersions) {
   const license = run("tar", ["-xOf", archivePath, "package/LICENSE"]).stdout;
   assert(
     license.trim() === expectedPackageLicense,
-    `${sourceManifest.name}: package license does not match the canonical notice`,
+    `${sourceManifest.name}: package license does not match the repository MIT License`,
   );
   verifyExportTargets(packedManifest, entries);
 

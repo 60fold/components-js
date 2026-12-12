@@ -2,7 +2,7 @@
   "name": "sixtyfold-components",
   "version": "1.0.2",
   "description": "High-performance TypeScript components for AI, observability, industrial IoT, and financial markets.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {

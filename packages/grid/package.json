@@ -3,7 +3,7 @@
   "version": "1.0.2",
   "private": true,
   "description": "Worker-first Canvas2D data grid for large typed-column datasets.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
   "type": "module",
   "types": "./dist/index.d.ts",

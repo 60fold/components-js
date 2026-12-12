@@ -141,7 +141,7 @@ describe("@sixtyfold/mcp protocol", () => {
     expect(prompts.prompts.map((prompt) => prompt.name)).toContain("add-sixtyfold-chart");
   });
 
-  it("serves minimal licensing guardrails and delegates current terms to the website", async () => {
+  it("explains commercial use and MIT redistribution requirements offline", async () => {
     const client = await connectedClient();
     const result = await client.readResource({ uri: "sixtyfold://guides/licensing" });
     const text = result.contents
@@ -154,20 +154,13 @@ describe("@sixtyfold/mcp protocol", () => {
         mimeType: "text/markdown",
       }),
     ]);
-    expect(text).toContain("PolyForm Noncommercial License 1.0.0");
-    expect(text).toContain("not OSI-approved open source");
-    expect(text).toContain("non-production commercial development and testing");
-    expect(text).toContain("before Production Use or Commercial Redistribution");
-    expect(text).toContain("no account, activation key, or runtime phone-home check");
-    expect(text).toContain("sixtyfold.dev/en/pricing");
-    expect(text).toContain("sixtyfold.dev/en/commercial-terms");
-    expect(text).not.toMatch(/https?:\/\//u);
-    expect(text).not.toContain("sixtyfold.dev/en/licensing");
-    expect(text).not.toContain("sixtyfold.dev/en/commercial-evaluation-terms");
-    expect(text).not.toMatch(/\b(?:v1|24 months|50 employees|10 products)\b/iu);
-    expect(text).not.toMatch(
-      /money-back|standard support|critical security|current offer|Stripe\/Link/iu,
-    );
-    expect(text).not.toMatch(/[$€£]\s*\d/u);
+    expect(text).toContain("MIT License");
+    expect(text).toContain("commercial projects");
+    expect(text).toContain("without a license fee");
+    expect(text).toContain("copyright and permission notices");
+    expect(text).toContain("all copies or substantial portions");
+    expect(text).toContain("third-party notices");
+    expect(text).toContain("LICENSE file in each installed package");
+    expect(text).not.toMatch(/https?:\/\/|sixtyfold\.dev|[$€£]\s*\d/u);
   });
 });
