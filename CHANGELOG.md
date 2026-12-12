@@ -2,13 +2,7 @@
 
 ## Unreleased
 
-Changes since 1.0.2. No public API changes.
-
-### Licensing
-
-- Release Sixtyfold Components and the local MCP server under the MIT License.
-  The bundled `sixtyfold://guides/licensing` resource explains commercial use,
-  redistribution, and the notices to include with copies.
+Changes since 1.0.3. No public API changes.
 
 ### Performance
 
@@ -33,6 +27,19 @@ Changes since 1.0.2. No public API changes.
 
 - Raise the Line package and browser-runtime gzip budgets for the reviewed
   growth above. A clean initial worker-mode Line consumer grows by about 2.5 kB.
+
+## 1.0.3 (2026-12-12)
+
+Changes since 1.0.2. No public API or chart rendering changes.
+
+### Licensing
+
+- Release all eleven public packages, including the local MCP server, under
+  the MIT License. Personal and commercial use are free. Keep the copyright
+  and permission notices with copies or substantial portions of the software.
+- Update the MCP API catalog and the `sixtyfold://guides/licensing` resource
+  to describe MIT use and redistribution. Earlier releases retain their own
+  license terms.
 
 ## 1.0.2 (2026-11-01)
 

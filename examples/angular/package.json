@@ -2,7 +2,7 @@
   "name": "@sixtyfold/example-angular",
   "private": true,
   "license": "MIT",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "scripts": {
     "build": "ng build",
     "dev": "ng serve --host 127.0.0.1"

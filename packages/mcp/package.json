@@ -1,6 +1,6 @@
 {
   "name": "@sixtyfold/mcp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Local Model Context Protocol server for version-aware Sixtyfold component guidance.",
   "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
