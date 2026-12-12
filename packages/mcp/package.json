@@ -1,8 +1,8 @@
 {
   "name": "@sixtyfold/mcp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Local Model Context Protocol server for version-aware Sixtyfold component guidance.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
   "type": "module",
   "types": "./dist/index.d.ts",

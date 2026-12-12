@@ -236,7 +236,7 @@ export function createSixtyfoldMcpServer(): McpServer {
     "sixtyfold://guides/licensing",
     {
       title: "Sixtyfold licensing guide",
-      description: "Minimal licensing guardrails with authoritative website addresses.",
+      description: "MIT permissions and notice requirements for commercial use and redistribution.",
       mimeType: "text/markdown",
     },
     async (uri) => ({

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import {
   installTextTracking,
   validateRasterizedTextPlacement,
@@ -10,6 +10,9 @@ import {
 const WIDTH = 180;
 const HEIGHT = 90;
 const TITLE = "VISIBLE TITLE";
+// Pin a scalable face where available. Linux runners can resolve the generic
+// sans-serif family to a non-scalable fallback, invalidating the ink comparison.
+const FONT = GlobalFonts.has("DejaVu Sans") ? '"DejaVu Sans"' : "sans-serif";
 
 test("SSR text tracking selects the final draw even when an earlier draw has more ink", () => {
   const renderedText = [];
@@ -18,19 +21,22 @@ test("SSR text tracking selects the final draw even when an earlier draw has mor
   const discarded = createTrackedCanvas(requiredText, renderedText, rasterizedText);
   const discardedContext = discarded.getContext("2d");
   discardedContext.fillStyle = "#ffffff";
-  discardedContext.font = "bold 24px sans-serif";
+  discardedContext.font = `bold 24px ${FONT}`;
   discardedContext.fillText(TITLE, 8, 28);
   const discardedInk = rasterizedText.get(TITLE).changedPixels;
 
   const shipped = createTrackedCanvas(requiredText, renderedText, rasterizedText);
   const shippedContext = shipped.getContext("2d");
   shippedContext.fillStyle = "#ffffff";
-  shippedContext.font = "10px sans-serif";
+  shippedContext.font = `10px ${FONT}`;
   shippedContext.fillText(TITLE, 8, 70);
   const evidence = rasterizedText.get(TITLE);
 
   assert.equal(evidence.anchorY, 70);
-  assert.ok(evidence.changedPixels < discardedInk);
+  assert.ok(
+    evidence.changedPixels < discardedInk,
+    `Expected fewer pixels at 10px than at 24px using ${FONT}, got ${evidence.changedPixels} and ${discardedInk}`,
+  );
   assert.doesNotThrow(() =>
     validateRasterizedTextSurvives(
       "line",
@@ -51,7 +57,7 @@ test("SSR text tracking rejects a final draw cleared from the shipped canvas", (
   const shipped = createTrackedCanvas(requiredText, renderedText, rasterizedText);
   const context = shipped.getContext("2d");
   context.fillStyle = "#ffffff";
-  context.font = "12px sans-serif";
+  context.font = `12px ${FONT}`;
   context.fillText(TITLE, 8, 60);
   const evidence = rasterizedText.get(TITLE);
   context.clearRect(0, 0, WIDTH, HEIGHT);
@@ -78,7 +84,7 @@ test("SSR text placement tracks a non-identity canvas transform and rejects over
   const shipped = createTrackedCanvas(requiredText, renderedText, rasterizedText);
   const context = shipped.getContext("2d");
   context.fillStyle = "#ffffff";
-  context.font = "10px sans-serif";
+  context.font = `10px ${FONT}`;
   context.setTransform(1.5, 0.25, 0.2, 1.25, 10, 5);
   context.fillText(TITLE, 20, 30);
   const evidence = rasterizedText.get(TITLE);

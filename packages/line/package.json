@@ -1,8 +1,8 @@
 {
   "name": "@sixtyfold/line",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "High-performance Canvas2D line and multi-series charts for very large datasets.",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "author": "Different Planet - Unipessoal Lda.",
   "type": "module",
   "types": "./dist/index.d.ts",
