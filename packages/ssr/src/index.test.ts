@@ -75,7 +75,7 @@ describe("SSR overlays", () => {
       },
     );
 
-    expect(canvas.fillTextCalls).toContain("SSR watermark");
+    expect(canvas.fillTextCalls.filter((text) => text === "SSR watermark")).toHaveLength(1);
   });
 
   it("forwards marker option in renderLineChartSSR", () => {
@@ -131,7 +131,7 @@ describe("SSR overlays", () => {
       },
     );
 
-    expect(canvas.fillTextCalls).toContain("SSR watermark");
+    expect(canvas.fillTextCalls.filter((text) => text === "SSR watermark")).toHaveLength(1);
   });
 
   it("forwards timeScale, showLeftPriceMarker, and showRightPriceMarker in renderStockChartSSR", () => {

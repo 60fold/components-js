@@ -3675,7 +3675,7 @@ export function createLineChartEngine(
     state.cacheValid = false; // Force re-render with all LODs available
     state.rangePreviewValid = false; // Re-render preview with final LOD levels
     resetCachedYMinMax();
-    scheduleRender();
+    if (!ssr) scheduleRender();
     if (lodRebuildRequested) {
       scheduleLODRebuild();
     } else if (
@@ -8297,6 +8297,7 @@ export function createLineChartEngine(
       }
       if (type === "resize") {
         gradientCache.clear();
+        if (ssr && !dataX) return;
         render(performance.now());
       } else {
         scheduleRender();

@@ -779,7 +779,8 @@ export function createStockChartEngine(
 
     emitViewportSync();
 
-    startRevealAnimation(state, performance.now());
+    if (ssr) state.revealProgress = 1;
+    else startRevealAnimation(state, performance.now());
 
     buildLODLevels();
   }
@@ -1035,7 +1036,7 @@ export function createStockChartEngine(
       stats.nextEmitAt = 0;
       state.cacheValid = false; // Force re-render with all LODs available
       state.rangePreviewValid = false; // Re-render preview with final LOD levels
-      scheduleRender();
+      if (!ssr) scheduleRender();
       if (lodRebuildRequested) scheduleLODRebuild();
       return;
     }

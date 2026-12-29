@@ -26,10 +26,7 @@ export interface SSRCanvas {
 /** Renderer-facing chart options accepted by the static render helpers. */
 export interface SSRBaseChartOptions {
   padding?: { top?: number; right?: number; bottom?: number; left?: number };
-  /**
-   * Initial reveal setting (default: false). Leave disabled for complete static
-   * output because an SSR render does not advance animation frames.
-   */
+  /** Accepted for browser option compatibility. SSR always renders the complete frame. */
   animated?: boolean;
   /** Smallest X viewport span, in the same units as the X data. */
   minViewportRange?: number;
@@ -138,7 +135,7 @@ export function renderLineChartSSR(
     dpr,
     config: {
       padding: options.padding,
-      animated: options.animated ?? false,
+      animated: false,
       minViewportRange: options.minViewportRange,
       yDomain: options.yDomain,
       grid: options.grid,
@@ -222,7 +219,7 @@ export function renderStockChartSSR(
     dpr,
     config: {
       padding: options.padding,
-      animated: options.animated ?? false,
+      animated: false,
       minViewportRange: options.minViewportRange,
       yDomain: options.yDomain,
       timeScale: options.timeScale ?? "continuous",
