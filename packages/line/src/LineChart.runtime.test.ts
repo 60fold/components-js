@@ -203,6 +203,12 @@ describe("LineChart runtime legend interaction", () => {
       onmessage: null,
     };
 
+    expect(() =>
+      chart.updateAppearance({ legend: { interactive: true }, labels: { top: "bad" } } as never),
+    ).toThrow("Invalid labels");
+    canvas.dispatchEvent(new MouseEvent("click"));
+    expect(postMessage).not.toHaveBeenCalled();
+
     chart.updateAppearance({ legend: { interactive: true } });
     postMessage.mockClear();
     canvas.dispatchEvent(new MouseEvent("click", { clientX: 120, clientY: 80 }));

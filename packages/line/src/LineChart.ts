@@ -919,10 +919,10 @@ export class LineChart extends BaseChart<LineChartOptions> {
 
   override updateAppearance(patch: DeepPartial<LineAppearanceOptions>): void {
     if (this.destroyed) return;
+    super.updateAppearance(patch);
     if (typeof patch.legend?.interactive === "boolean") {
       this.setLegendClickInteraction(patch.legend.interactive);
     }
-    super.updateAppearance(patch);
   }
 
   /** Patch visual config for a single series by index. */

@@ -2852,6 +2852,69 @@ describe("Runtime Control API", () => {
       }
     });
 
+    it("keeps a synchronous appearance overlay when an older image finishes loading", async () => {
+      class Bitmap {}
+      vi.stubGlobal("ImageBitmap", Bitmap);
+      vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(async () => new Bitmap()),
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(new Blob())),
+      );
+      const { chart, messages } = setup();
+      const overlay = { items: [{ kind: "rect" as const, x: 0, y: 0, width: 5, height: 5 }] };
+      chart.updateAppearance({ overlay });
+      const pending = chart.setOverlay({
+        items: [
+          { kind: "image", src: "https://example.test/a.png", x: 0, y: 0, width: 5, height: 5 },
+        ],
+      });
+      chart.updateAppearance({ overlay });
+      await pending;
+      expect(chart.getOptions().overlay).toEqual(overlay);
+      expect(messages.at(-1)?.overlay).toEqual(overlay);
+      chart.destroy();
+    });
+
+    it("keeps the previous overlay on failure and retries an identical appearance patch", async () => {
+      class Bitmap {}
+      vi.stubGlobal("ImageBitmap", Bitmap);
+      vi.stubGlobal("Image", undefined);
+      vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(async () => new Bitmap()),
+      );
+      const fetchImage = vi
+        .fn(async () => new Response(new Blob()))
+        .mockRejectedValueOnce(new Error("offline"));
+      vi.stubGlobal("fetch", fetchImage);
+      const { chart, messages } = setup({ overlay: { items: [] } });
+      const onError = vi.fn();
+      chart.setOverlayErrorCallback(onError);
+      const overlay = {
+        items: [
+          {
+            kind: "image" as const,
+            src: "https://example.test/a.png",
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+          },
+        ],
+      };
+      chart.updateAppearance({ overlay });
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+      expect(chart.getOptions().overlay?.items).toEqual([]);
+      chart.updateAppearance({ overlay });
+      chart.updateAppearance({ overlay });
+      await vi.waitFor(() => expect(messages.at(-1)?.overlay.items[0].src).toBeInstanceOf(Bitmap));
+      expect(fetchImage).toHaveBeenCalledTimes(2);
+      chart.destroy();
+    });
+
     it("resolves a superseded setOverlay update without installing it", async () => {
       class FakeImageBitmap {}
 

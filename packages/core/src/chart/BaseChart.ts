@@ -802,8 +802,7 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
   private hoverKeyboardActive = false;
   private readonly allowsDomImageOverlaySources: boolean;
   private readonly workerTransferEnabled: boolean;
-  private overlayVersion = 0;
-  private overlayResolutionAbortController: AbortController | null = null;
+  private pendingOverlay: { overlay: OverlayOptions; controller: AbortController } | null = null;
   private padding: { top: number; right: number; bottom: number; left: number };
   private paddingBase: { top: number; right: number; bottom: number; left: number };
   private resizeObserver: ResizeObserver | null = null;
@@ -1228,6 +1227,7 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     this.ensureKeyboardAnnouncementRegion();
 
     if (hasDeferredImages && options.overlay) {
+      this.optionsShadow.overlay = deepClone(initOverlay);
       this.resolveOverlayWithoutUnhandledRejection(options.overlay);
     }
 
@@ -2407,10 +2407,10 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
   async setOverlay(overlay: OverlayOptions): Promise<void> {
     if (this.destroyed) return;
     this.flushViewportInputs();
-    this.overlayResolutionAbortController?.abort();
+    overlay = deepClone(overlay);
+    this.pendingOverlay?.controller.abort();
     const controller = new AbortController();
-    this.overlayResolutionAbortController = controller;
-    const version = ++this.overlayVersion;
+    this.pendingOverlay = { overlay, controller };
     let resolution: {
       overlay: OverlayOptions;
       transfer: Transferable[];
@@ -2431,10 +2431,8 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
         resolution = { overlay: snapshotOverlay(overlay), transfer: [], failures: [] };
       }
     } catch (error) {
-      if (this.overlayResolutionAbortController === controller) {
-        this.overlayResolutionAbortController = null;
-      }
-      if (controller.signal.aborted || this.destroyed || version !== this.overlayVersion) return;
+      if (controller.signal.aborted) return;
+      this.pendingOverlay = null;
       this.throwOverlayError([{ source: "[overlay]", error }]);
     }
     let resolved = resolution.overlay;
@@ -2444,17 +2442,16 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
         await this.initialize();
       } catch (error) {
         closeOwnedOverlayImageSources(resolved);
-        if (controller.signal.aborted || this.destroyed || version !== this.overlayVersion) return;
+        if (controller.signal.aborted) return;
+        this.pendingOverlay = null;
         throw error;
       }
     }
-    if (this.destroyed || version !== this.overlayVersion || controller.signal.aborted) {
+    if (controller.signal.aborted) {
       closeOwnedOverlayImageSources(resolved);
       return;
     }
-    if (this.overlayResolutionAbortController === controller) {
-      this.overlayResolutionAbortController = null;
-    }
+    this.pendingOverlay = null;
     if (filterDetached) {
       const filtered = filterDetached(resolved);
       resolved = filtered.overlay;
@@ -2478,7 +2475,7 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       failures.push({ source: "[overlay renderer delivery]", error });
       this.throwOverlayError(failures);
     }
-    this.optionsShadow.overlay = deepClone(overlay);
+    this.optionsShadow.overlay = overlay;
     if (failures.length > 0) {
       this.throwOverlayError(failures);
     }
@@ -2557,14 +2554,14 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     const chartBackgroundUnchanged =
       patch.chartBackground !== undefined &&
       configSnapshotsEqual(this.optionsShadow.chartBackground, patch.chartBackground);
-    const overlayUnchanged =
-      patch.overlay !== undefined &&
-      configSnapshotsEqual(this.optionsShadow.overlay, patch.overlay);
     if (patch.tooltip) {
       this.applyTooltipAppearancePatch(patch.tooltip as Record<string, any>);
     }
-    // Update shadow state
-    deepMerge(this.optionsShadow, patch as Record<string, any>);
+    // Keep the installed overlay until its replacement has resolved successfully.
+    const rendererPatch = deepClone(patch as Record<string, any>);
+    const overlay = rendererPatch.overlay as OverlayOptions | undefined;
+    delete rendererPatch.overlay;
+    deepMerge(this.optionsShadow, rendererPatch);
     // Background variants are replacements, not recursively mergeable patches.
     // Replacing the snapshot prevents fields from a prior gradient/image variant
     // from defeating identity-based no-op detection after a type transition.
@@ -2573,14 +2570,6 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     }
     this.syncRangeSelectorAppearanceState(patch);
 
-    // The renderer's label parser does reset-then-reparse, so send the full merged
-    // labels instead of just the patch to avoid dropping unmentioned labels.
-    // Keep main-thread delivery consistent with Worker structured-clone
-    // semantics. Appearance objects are small control-plane payloads, so a
-    // defensive snapshot avoids retaining frozen or subsequently mutated
-    // caller objects without touching large chart data buffers.
-    const rendererPatch = deepClone(patch as Record<string, any>);
-    delete rendererPatch.overlay;
     if (chartBackgroundUnchanged) delete rendererPatch.chartBackground;
     const rendererBackground = rendererPatch.chartBackground;
     if (
@@ -2604,19 +2593,27 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       rendererPatch.tooltip = serializableTooltip;
     }
     if (rendererPatch.labels) {
+      // The renderer replaces all labels, including those omitted from the patch.
       rendererPatch.labels = deepClone(this.optionsShadow.labels);
     }
 
     // Overlay handling: if no image items need URL→ImageBitmap resolution, resolve
     // synchronously so it participates in batch semantics. Otherwise fall back to
     // the async setOverlay pipeline (which can't be batched).
-    if (patch.overlay && !overlayUnchanged) {
-      const merged = this.optionsShadow.overlay as OverlayOptions;
-      if (overlayNeedsAsyncResolution(merged, this.allowsDomImageOverlaySources)) {
-        this.resolveOverlayWithoutUnhandledRejection(merged);
+    if (
+      overlay?.items &&
+      !configSnapshotsEqual(
+        this.pendingOverlay?.overlay ?? this.optionsShadow.overlay,
+        patch.overlay,
+      )
+    ) {
+      if (overlayNeedsAsyncResolution(overlay, this.allowsDomImageOverlaySources)) {
+        this.resolveOverlayWithoutUnhandledRejection(overlay);
       } else {
+        this.pendingOverlay?.controller.abort();
+        this.pendingOverlay = null;
         // Always snapshot so later batch mutations don't corrupt queued messages.
-        const snapshot = snapshotOverlay(merged);
+        const snapshot = snapshotOverlay(overlay);
         const sharesBackgroundImage =
           rendererBackground?.type === "image" &&
           snapshot.items.some(
@@ -2630,6 +2627,7 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
         } else {
           this.postMessageBatched({ type: "setOverlay", overlay: snapshot });
         }
+        this.optionsShadow.overlay = overlay;
       }
     }
 
@@ -2830,9 +2828,8 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     if (this.destroyed) return;
     this.rejectReady(new DOMException("Destroyed", "AbortError"));
     this.destroyed = true;
-    this.overlayVersion++;
-    this.overlayResolutionAbortController?.abort();
-    this.overlayResolutionAbortController = null;
+    this.pendingOverlay?.controller.abort();
+    this.pendingOverlay = null;
     this.rendererErrorCallback = null;
     this.overlayErrorCallback = null;
     this.clearRendererInitializationWatchdog();
