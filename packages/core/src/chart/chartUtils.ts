@@ -1,3 +1,5 @@
+import { formatDateTime } from "./dateTimeFormat.js";
+
 export function isSafari(): boolean {
   if (typeof navigator === "undefined") return false;
   return /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
@@ -106,49 +108,6 @@ export interface TimeFormatOptions {
   hour12?: boolean;
 }
 
-function dateTimeFormatOptions(
-  options: TimeFormatOptions | undefined,
-): Pick<Intl.DateTimeFormatOptions, "timeZone" | "hour12"> {
-  const out: Pick<Intl.DateTimeFormatOptions, "timeZone" | "hour12"> = {};
-  if (options?.timeZone) out.timeZone = options.timeZone;
-  if (typeof options?.hour12 === "boolean") out.hour12 = options.hour12;
-  return out;
-}
-
-type AxisDateTimeStyle = "hms" | "hm" | "weekday" | "monthDay" | "month" | "monthYear";
-
-const AXIS_DATE_TIME_STYLES: Record<AxisDateTimeStyle, Intl.DateTimeFormatOptions> = {
-  hms: { hour: "2-digit", minute: "2-digit", second: "2-digit" },
-  hm: { hour: "2-digit", minute: "2-digit" },
-  weekday: { weekday: "short", day: "numeric" },
-  monthDay: { month: "short", day: "numeric" },
-  month: { month: "short" },
-  monthYear: { month: "short", year: "2-digit" },
-};
-
-const MAX_AXIS_DATE_TIME_FORMATTERS = 64;
-const axisDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatAxisDateTime(
-  date: Date,
-  options: TimeFormatOptions | undefined,
-  style: AxisDateTimeStyle,
-): string {
-  const key = `${options?.locale ?? ""}\u0000${options?.timeZone ?? ""}\u0000${String(options?.hour12 ?? "")}\u0000${style}`;
-  let formatter = axisDateTimeFormatters.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(options?.locale, {
-      ...dateTimeFormatOptions(options),
-      ...AXIS_DATE_TIME_STYLES[style],
-    });
-    if (axisDateTimeFormatters.size >= MAX_AXIS_DATE_TIME_FORMATTERS) {
-      axisDateTimeFormatters.delete(axisDateTimeFormatters.keys().next().value!);
-    }
-    axisDateTimeFormatters.set(key, formatter);
-  }
-  return formatter.format(date);
-}
-
 // Shared batch and streaming bounds normalization.
 export function normalizeBounds(
   xMin: number,
@@ -232,9 +191,7 @@ export function calculateStep(range: number, targetSteps: number): number {
 // Calculate nice step values for time axes
 // Pass xMin to help auto-detect if timestamps are in seconds or milliseconds
 export function calculateTimeStep(range: number, targetSteps: number, xMin?: number): number {
-  // If xMin > 1e11, timestamps are in milliseconds (any ms date after ~1973 is > 1e11)
-  // If xMin < 1e11, timestamps are in seconds (any second date before ~5138 is < 1e11)
-  const isMilliseconds = xMin !== undefined ? xMin > 1e11 : range > 1e11;
+  const isMilliseconds = Math.abs(xMin ?? range) > 1e11;
 
   // Base units
   const SECOND = isMilliseconds ? 1000 : 1;
@@ -347,8 +304,7 @@ export function formatTimeLabel(
   xRange: number,
   options?: TimeFormatOptions,
 ): string {
-  // If timestamp > 1e11, it's in milliseconds (any ms date after ~1973 is > 1e11)
-  const isMilliseconds = timestamp > 1e11;
+  const isMilliseconds = Math.abs(timestamp) > 1e11;
   const tsMs = isMilliseconds ? timestamp : timestamp * 1000;
   const rangeMs = isMilliseconds ? xRange : xRange * 1000;
   const date = new Date(tsMs);
@@ -361,42 +317,28 @@ export function formatTimeLabel(
   const MONTH_MS = 30 * DAY_MS;
   const YEAR_MS = 365 * DAY_MS;
 
-  const hours = date.getHours();
-  const minutes = date.getMinutes();
-  const seconds = date.getSeconds();
-  const ms = date.getMilliseconds();
-  const isMidnight = hours === 0 && minutes === 0 && seconds === 0 && ms === 0;
-  const isFirstOfMonth = date.getDate() === 1;
-
   if (rangeMs < SECOND_MS) {
-    // < 1 second: show SS.mss
-    return `${formatAxisDateTime(date, options, "hms")}.${ms.toString().padStart(3, "0")}`;
-  } else if (rangeMs < MINUTE_MS) {
-    // < 1 minute: show HH:mm:ss
-    return formatAxisDateTime(date, options, "hms");
-  } else if (rangeMs < DAY_MS) {
-    // < 1 day: show HH:mm
-    return formatAxisDateTime(date, options, "hm");
-  } else if (rangeMs < WEEK_MS) {
-    // < 1 week: show Day HH:mm or Day only if midnight
-    if (isMidnight) {
-      return formatAxisDateTime(date, options, "weekday");
-    }
-    return formatAxisDateTime(date, options, "hm");
-  } else if (rangeMs < MONTH_MS * 3) {
-    // < 3 months: show Month Day
-    return formatAxisDateTime(date, options, "monthDay");
-  } else if (rangeMs < YEAR_MS) {
-    // < 1 year: show Month (if 1st) or Month Day
-    if (isFirstOfMonth) {
-      return formatAxisDateTime(date, options, "month");
-    }
-    return formatAxisDateTime(date, options, "monthDay");
-  } else if (rangeMs < YEAR_MS * 5) {
-    // 1-5 years: Month Year
-    return formatAxisDateTime(date, options, "monthYear");
-  } else {
-    // > 5 years: Year only
-    return date.getFullYear().toString();
+    return `${formatDateTime(date, options, "hms")}.${String(date.getMilliseconds()).padStart(3, "0")}`;
   }
+  if (rangeMs < MINUTE_MS) return formatDateTime(date, options, "hms");
+  if (rangeMs < DAY_MS) return formatDateTime(date, options, "hm");
+  if (rangeMs < WEEK_MS) {
+    const midnight =
+      date.getMilliseconds() === 0 &&
+      (options?.timeZone
+        ? formatDateTime(date, options, "clock") === "00:00:00"
+        : date.getHours() === 0 && date.getMinutes() === 0 && date.getSeconds() === 0);
+    return formatDateTime(date, options, midnight ? "weekday" : "hm");
+  }
+  if (rangeMs < MONTH_MS * 3) return formatDateTime(date, options, "monthDay");
+  if (rangeMs < YEAR_MS) {
+    const first = options?.timeZone
+      ? formatDateTime(date, options, "day") === "1"
+      : date.getDate() === 1;
+    return formatDateTime(date, options, first ? "month" : "monthDay");
+  }
+  if (rangeMs < YEAR_MS * 5) return formatDateTime(date, options, "monthYear");
+  return options?.timeZone || options?.locale
+    ? formatDateTime(date, options, "year")
+    : String(date.getFullYear());
 }

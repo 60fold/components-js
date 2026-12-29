@@ -5,6 +5,7 @@ import type {
   CanvasLike,
   EngineCallbacks,
   RenderContext2D,
+  XAxisFormat,
 } from "@sixtyfold/core/internal/renderer";
 import {
   StreamingBoundsIndex,
@@ -28,6 +29,7 @@ import {
   getCachedRgba,
   formatValue,
   formatTooltipTitle,
+  formatXLabel,
   drawCrosshairLines,
   parseCrosshairStyle,
   applyPadding,
@@ -68,7 +70,6 @@ import {
   applyYDomain,
   formatPrice,
   formatVolume,
-  formatTimeLabel,
   normalizeBounds,
   followViewportX,
   resolveMinViewportRange,
@@ -588,10 +589,9 @@ export function createStockChartEngine(
       : { xMin: state.dataBounds.xMin, xMax: state.dataBounds.xMax };
   }
 
-  function formatMarketAxisLabel(x: number): string {
-    const actual = marketXToTimestamp(x);
-    const timeViewport = currentTimeViewport();
-    return formatTimeLabel(actual, timeViewport.xMax - timeViewport.xMin);
+  let marketTimeRange = 0;
+  function formatMarketAxisLabel(x: number, _xRange: number, format: XAxisFormat): string {
+    return formatXLabel(marketXToTimestamp(x), marketTimeRange, format);
   }
 
   function createRawLevel(): AggregatedLevel {
@@ -1249,6 +1249,10 @@ export function createStockChartEngine(
     state.ensureCache();
 
     if (state.viewportChanged() || !state.cacheValid) {
+      if (timeScale === "market") {
+        marketTimeRange =
+          marketXToTimestamp(state.viewport.xMax) - marketXToTimestamp(state.viewport.xMin);
+      }
       drawBackground(state.cacheCtx!, state.chartBackground, 0, 0, state.width, state.height);
 
       drawLabels(state.cacheCtx!, state);

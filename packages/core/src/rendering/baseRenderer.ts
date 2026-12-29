@@ -33,6 +33,7 @@ import {
   ensurePositiveSpan,
 } from "../chart/chartUtils.js";
 import type { TimeFormatOptions } from "../chart/chartUtils.js";
+import { formatDateTime } from "../chart/dateTimeFormat.js";
 import type { UnitOptions, TextDirection, TextAlign } from "../types/units.js";
 import { formatValue } from "../types/units.js";
 import type {
@@ -1001,16 +1002,13 @@ export function drawGrid(ctx: RenderContext2D, state: WorkerState, useTimeAxis =
  *  When format is null, auto-detects: values > 1e9 are treated as timestamps. */
 export function formatTooltipTitle(value: number, format: XAxisFormat | null): string {
   if (format === "time" || isTimeFormatOptions(format) || (format === null && value > 1e9)) {
-    const isMilliseconds = value > 1e11;
+    const isMilliseconds = Math.abs(value) > 1e11;
     const tsMs = isMilliseconds ? value : value * 1000;
     const timeOptions = isTimeFormatOptions(format) ? format : undefined;
     const date = new Date(tsMs);
-    // Intl.DateTimeFormat.format throws for an invalid date, whereas
-    // toLocaleString returns "Invalid Date"; keep that result.
-    if (Number.isNaN(date.getTime())) {
-      return date.toLocaleString(timeOptions?.locale, buildIntlDateTimeOptions(timeOptions));
-    }
-    return getTooltipTitleFormatter(timeOptions).format(date);
+    return Number.isNaN(date.getTime())
+      ? date.toString()
+      : formatDateTime(date, timeOptions, "tooltip");
   } else if (format === "number" || format === null) {
     return value.toFixed(0);
   } else {
@@ -1018,51 +1016,12 @@ export function formatTooltipTitle(value: number, format: XAxisFormat | null): s
   }
 }
 
-// The tooltip title is formatted on every hover frame. Date.prototype
-// toLocaleString builds a new Intl.DateTimeFormat per call, so keep a small
-// bounded set of formatters keyed by the options that reach it.
-const MAX_TOOLTIP_TITLE_FORMATTERS = 16;
-const tooltipTitleFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function getTooltipTitleFormatter(options: TimeFormatOptions | undefined): Intl.DateTimeFormat {
-  const key = `${String(options?.locale ?? "")}\u0000${options?.timeZone ?? ""}\u0000${String(options?.hour12 ?? "")}`;
-  let formatter = tooltipTitleFormatters.get(key);
-  if (!formatter) {
-    // toLocaleString defaults to a numeric date and time when no field is
-    // requested; the constructor alone would default to the date only.
-    formatter = new Intl.DateTimeFormat(options?.locale, {
-      ...buildIntlDateTimeOptions(options),
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric",
-    });
-    if (tooltipTitleFormatters.size >= MAX_TOOLTIP_TITLE_FORMATTERS) {
-      tooltipTitleFormatters.delete(tooltipTitleFormatters.keys().next().value!);
-    }
-    tooltipTitleFormatters.set(key, formatter);
-  }
-  return formatter;
-}
-
 function isTimeFormatOptions(format: XAxisFormat | null): format is TimeFormatOptions {
   return !!format && typeof format === "object" && (format as TimeFormatOptions).type === "time";
 }
 
-function buildIntlDateTimeOptions(
-  options: TimeFormatOptions | undefined,
-): Intl.DateTimeFormatOptions | undefined {
-  if (!options?.timeZone && typeof options?.hour12 !== "boolean") return undefined;
-  const out: Intl.DateTimeFormatOptions = {};
-  if (options.timeZone) out.timeZone = options.timeZone;
-  if (typeof options.hour12 === "boolean") out.hour12 = options.hour12;
-  return out;
-}
-
 // Format X-axis label based on axis format
-function formatXLabel(x: number, xRange: number, format: XAxisFormat): string {
+export function formatXLabel(x: number, xRange: number, format: XAxisFormat): string {
   if (format === "time" || isTimeFormatOptions(format)) {
     return formatTimeLabel(x, xRange, isTimeFormatOptions(format) ? format : undefined);
   } else if (format === "number") {
@@ -1103,7 +1062,7 @@ export function drawAxes(
   ctx: RenderContext2D,
   state: WorkerState,
   formatY?: (y: number) => string,
-  formatXOverride?: (x: number, xRange: number) => string,
+  formatX = formatXLabel,
 ): void {
   ctx.strokeStyle = state.axisColor;
 
@@ -1206,9 +1165,7 @@ export function drawAxes(
     for (const [x, alpha] of state.xGridAlphas) {
       ctx.globalAlpha = alpha;
       const screenX = state.padding.left + ((x - state.viewport.xMin) / xRange) * state.chartWidth;
-      const label = formatXOverride
-        ? formatXOverride(x, xRange)
-        : formatXLabel(x, xRange, state.bottomAxisFormat);
+      const label = formatX(x, xRange, state.bottomAxisFormat);
       applyCanvasTextDirection(ctx, state, label);
       ctx.fillText(label, screenX, bottomLabelY);
     }
@@ -1232,9 +1189,7 @@ export function drawAxes(
     for (const [x, alpha] of state.xGridAlphas) {
       ctx.globalAlpha = alpha;
       const screenX = state.padding.left + ((x - state.viewport.xMin) / xRange) * state.chartWidth;
-      const label = formatXOverride
-        ? formatXOverride(x, xRange)
-        : formatXLabel(x, xRange, state.topAxisFormat);
+      const label = formatX(x, xRange, state.topAxisFormat);
       applyCanvasTextDirection(ctx, state, label);
       ctx.fillText(label, screenX, topLabelY);
     }
@@ -1501,7 +1456,7 @@ export function drawAxisLabel(
   ctx: RenderContext2D,
   state: WorkerState,
   defaultFormat: (y: number) => string = (y) => y.toFixed(2),
-  formatXOverride?: (x: number, xRange: number) => string,
+  formatX = formatXLabel,
 ): void {
   if (
     !state.showLeftAxisLabel &&
@@ -1569,9 +1524,7 @@ export function drawAxisLabel(
 
     const xText = state.bottomAxisLabelUnit
       ? formatValue(dataX, state.bottomAxisLabelUnit)
-      : formatXOverride
-        ? formatXOverride(dataX, xRange)
-        : formatXLabel(dataX, xRange, state.bottomAxisFormat);
+      : formatX(dataX, xRange, state.bottomAxisFormat);
     applyCanvasTextDirection(ctx, state, xText);
     const xWidth = ctx.measureText(xText).width + 10;
     const minX = state.padding.left;
@@ -1593,9 +1546,7 @@ export function drawAxisLabel(
 
     const xText = state.topAxisLabelUnit
       ? formatValue(dataX, state.topAxisLabelUnit)
-      : formatXOverride
-        ? formatXOverride(dataX, xRange)
-        : formatXLabel(dataX, xRange, state.topAxisFormat);
+      : formatX(dataX, xRange, state.topAxisFormat);
     applyCanvasTextDirection(ctx, state, xText);
     const xWidth = ctx.measureText(xText).width + 10;
     const minX = state.padding.left;

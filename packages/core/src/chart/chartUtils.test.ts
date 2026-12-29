@@ -162,6 +162,32 @@ describe("chartUtils", () => {
     );
   });
 
+  it("chooses midnight, first-of-month, and year labels in the requested time zone", () => {
+    const day = 86_400_000;
+    for (const [timeZone, offset] of [
+      ["Asia/Tokyo", 9],
+      ["America/New_York", -5],
+    ] as const) {
+      const options = { type: "time" as const, locale: "en-GB", timeZone, hour12: false };
+      const midnight = Date.UTC(2025, 0, 1) - offset * 3_600_000;
+      const label = (style: Intl.DateTimeFormatOptions) =>
+        new Intl.DateTimeFormat("en-GB", { timeZone, ...style }).format(midnight);
+      expect(formatTimeLabel(midnight, 2 * day, options)).toBe(
+        label({ weekday: "short", day: "numeric" }),
+      );
+      expect(formatTimeLabel(midnight, 120 * day, options)).toBe(label({ month: "short" }));
+      expect(formatTimeLabel(midnight, 2000 * day, options)).toBe("2025");
+      expect(formatTimeLabel(midnight - 1, 2000 * day, options)).toBe("2024");
+    }
+  });
+
+  it("treats pre-epoch millisecond timestamps like their positive counterparts", () => {
+    const date = Date.UTC(1955, 1, 3, 10, 4);
+    const options = { type: "time" as const, timeZone: "UTC", locale: "en-GB" };
+    expect(formatTimeLabel(date, 3_600_000, options)).toBe("10:04");
+    expect(calculateTimeStep(3_600_000, 10, date)).toBe(calculateTimeStep(3_600_000, 10, -date));
+  });
+
   it("reuses equivalent date-time formatters across axis labels", () => {
     const DateTimeFormat = Intl.DateTimeFormat;
     function MockDateTimeFormat(

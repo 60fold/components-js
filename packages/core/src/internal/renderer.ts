@@ -25,6 +25,7 @@ export {
   drawSelectionRect,
   formatTooltipTitle,
   formatValue,
+  formatXLabel,
   get2dContext,
   getCachedRgba,
   handleBaseMessage,
@@ -66,6 +67,7 @@ export type {
   ResolvedTextDirection,
   TooltipContent,
   UnitOptions,
+  XAxisFormat,
 } from "../rendering/baseRenderer.js";
 
 export { createRendererScheduler } from "../rendering/rendererScheduler.js";

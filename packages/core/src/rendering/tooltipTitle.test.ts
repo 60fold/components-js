@@ -30,6 +30,20 @@ describe("formatTooltipTitle", () => {
     }
   });
 
+  it("does not confuse a locale list with an invalid comma-separated locale", () => {
+    formatTooltipTitle(timestampMs, { type: "time", locale: ["en-US", "fr"] });
+    expect(() => formatTooltipTitle(timestampMs, { type: "time", locale: "en-US,fr" })).toThrow(
+      RangeError,
+    );
+  });
+
+  it("formats explicit pre-epoch time in milliseconds or seconds", () => {
+    const timestamp = Date.UTC(1948, 8, 16, 5, 12);
+    expect(formatTooltipTitle(timestamp, "time")).toBe(
+      formatTooltipTitle(timestamp / 1000, "time"),
+    );
+  });
+
   it("keeps the invalid-date text instead of throwing", () => {
     expect(formatTooltipTitle(Number.POSITIVE_INFINITY, "time")).toBe("Invalid Date");
     expect(formatTooltipTitle(9e15, { type: "time", locale: "en-US" })).toBe("Invalid Date");
