@@ -2398,11 +2398,8 @@ export function createLineChartEngine(
 
   /**
    * Bring a completed ring-buffer hierarchy up to date with the samples
-   * appended since it was built, at a cost proportional to those samples
-   * rather than to the buffer. Each level keeps the source index it was built
-   * from and gains only its new buckets, so it stays identical to a full build
-   * over the same source. Returns false when the hierarchy cannot be extended
-   * and has to be rebuilt.
+   * appended since it was built. Each level rebuilds its partial tail bucket
+   * and any new buckets. Return false when the tail has already been evicted.
    */
   function extendStreamingLODLevels(): boolean {
     if (!ringBufferMode || !dataX || activeLODBuild || lodRebuildRequested || !hasBuiltLOD()) {
@@ -2414,7 +2411,6 @@ export function createLineChartEngine(
     const sourceStartIndex = reference[reference.length - 1].sourceStartIndex;
     const windowStart = totalPointsReceived - dataLength;
     const sourceDataLength = totalPointsReceived - sourceStartIndex;
-    const coarsestBucketSize = LOD_BUCKET_SIZES[LOD_BUCKET_SIZES.length - 1];
 
     for (let levelIdx = 1; levelIdx < LOD_BUCKET_SIZES.length; levelIdx++) {
       const bucketSize = LOD_BUCKET_SIZES[levelIdx];
@@ -2488,8 +2484,9 @@ export function createLineChartEngine(
     // Buckets the ring has evicted are never read again. Dropping them in
     // multiples of the coarsest bucket keeps every level aligned and the
     // arrays bounded by the buffer.
+    const coarsestBucketSize = reference[reference.length - 1].bucketSize;
     const staleSamples = windowStart - sourceStartIndex;
-    if (staleSamples >= Math.max(coarsestBucketSize, dataLength >> 1)) {
+    if (staleSamples >= Math.max(coarsestBucketSize, dataLength / 5)) {
       const droppedSamples = Math.floor(staleSamples / coarsestBucketSize) * coarsestBucketSize;
       for (let s = 0; s < seriesCount; s++) {
         for (const level of lodLevelsBySeries[s]) {
@@ -2545,7 +2542,7 @@ export function createLineChartEngine(
           : null,
       ),
     };
-    if (ringBufferMode && bufferFull) copyLODBuildSource(build, writeIndex);
+    if (ringBufferMode && bufferFull && writeIndex !== 0) copyLODBuildSource(build, writeIndex);
     activeLODBuild = build;
     let coarsestIdx = LOD_BUCKET_SIZES.length - 1;
     while (coarsestIdx > 1 && LOD_BUCKET_SIZES[coarsestIdx] >= sourceDataLength) coarsestIdx--;
@@ -3494,13 +3491,18 @@ export function createLineChartEngine(
       const finerLevel = findFinerLODLevel(activeLODBuild!.levels[s], bucketSize, sourceDataLength);
       const childrenPerBucket = finerLevel ? bucketSize / finerLevel.bucketSize : 0;
       const bucketCount = Math.ceil(sourceDataLength / bucketSize);
+      // Leave room through the first compaction so a full ring's next append avoids a full copy.
+      const capacity =
+        ringBufferMode && !activeLODBuild!.tail && sourceDataLength === ringBufferMaxPoints
+          ? Math.ceil(bucketCount * 1.25)
+          : bucketCount;
       // 8 floats per bucket: first(x,y), min/max ordered by x (x,y,x,y), last(x,y)
-      const lodData = new Float64Array(bucketCount * 8);
-      const internalGapBuckets = new Uint8Array(bucketCount);
+      const lodData = new Float64Array(capacity * 8);
+      const internalGapBuckets = new Uint8Array(capacity);
       const gapValues: number[] = [];
       const gapSourceIndices: number[] = [];
       let gapOffsets: Uint32Array | null = null;
-      const renderOffsets = new Uint32Array(bucketCount + 1);
+      const renderOffsets = new Uint32Array(capacity + 1);
       const representativeRunScratch = new Int32Array(MAX_COMPACT_GAP_RUNS * GAP_RUN_FIELD_COUNT);
       const preserveSingletonRuns = isDiscreteSeriesType(getSeriesType(s));
 
@@ -3614,7 +3616,7 @@ export function createLineChartEngine(
               } else {
                 internalGapBuckets[b] = 1;
               }
-              gapOffsets ??= new Uint32Array(bucketCount + 1);
+              gapOffsets ??= new Uint32Array(capacity + 1);
             }
           }
           if (gapOffsets) gapOffsets[b + 1] = gapValues.length / 2;

@@ -204,40 +204,45 @@ describe("line streaming LOD snapshots", () => {
     },
   );
 
-  it("does not copy the retained buffer while a full ring keeps receiving samples", () => {
-    const capacity = 16_384;
-    const chart = harness(capacity);
-    chart.append(0, capacity);
-    vi.advanceTimersByTime(60);
-    expect(chart.render(0, capacity - 1).stats.lodReady).toBe(true);
-
-    const NativeFloat64Array = Float64Array;
-    let bufferSizedAllocations = 0;
-    class CountingFloat64Array extends NativeFloat64Array {
-      constructor(
-        source?: number | ArrayLike<number> | ArrayBufferLike,
-        byteOffset?: number,
-        length?: number,
-      ) {
-        // The buffer overload accepts every argument shape at runtime: a
-        // length, another array, or a buffer with an optional view range.
-        super(source as ArrayBuffer, byteOffset, length);
-        if (typeof source === "number" && source >= capacity) bufferSizedAllocations++;
+  it.each([
+    [16_384, 16_384],
+    [64, 256],
+  ])(
+    "bounds summary allocations while a full %d-point ring keeps receiving samples",
+    (capacity, limit) => {
+      const NativeFloat64Array = Float64Array;
+      let largestAllocation = 0;
+      class CountingFloat64Array extends NativeFloat64Array {
+        constructor(
+          source?: number | ArrayLike<number> | ArrayBufferLike,
+          byteOffset?: number,
+          length?: number,
+        ) {
+          // The buffer overload accepts every argument shape at runtime: a
+          // length, another array, or a buffer with an optional view range.
+          super(source as ArrayBuffer, byteOffset, length);
+          if (typeof source === "number") largestAllocation = Math.max(largestAllocation, source);
+        }
       }
-    }
-    vi.stubGlobal("Float64Array", CountingFloat64Array);
-    let received = capacity;
-    for (let step = 0; step < 120; step++) {
-      chart.append(received, 5);
-      received += 5;
-      vi.advanceTimersByTime(16);
-    }
-    vi.advanceTimersByTime(600);
-    vi.stubGlobal("Float64Array", NativeFloat64Array);
+      vi.stubGlobal("Float64Array", CountingFloat64Array);
+      const chart = harness(capacity);
+      chart.append(0, capacity);
+      vi.advanceTimersByTime(200);
+      expect(chart.render(0, capacity - 1).stats.lodReady).toBe(true);
+      largestAllocation = 0;
+      let received = capacity;
+      for (let step = 0; step < 120; step++) {
+        chart.append(received, 5);
+        received += 5;
+        vi.advanceTimersByTime(16);
+      }
+      vi.advanceTimersByTime(600);
+      vi.stubGlobal("Float64Array", NativeFloat64Array);
 
-    expect(bufferSizedAllocations).toBe(0);
-    expect(chart.render(received - capacity, received - 1).stats.lodReady).toBe(true);
-  });
+      expect(largestAllocation).toBeLessThan(limit);
+      expect(chart.render(received - capacity, received - 1).stats.lodReady).toBe(true);
+    },
+  );
 
   it("rebuilds when one append replaces more of the ring than the hierarchy can extend", () => {
     const chart = harness(16_384);
