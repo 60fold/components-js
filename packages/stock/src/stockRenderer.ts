@@ -24,6 +24,7 @@ import {
   setViewportRangeAnimated,
   setYViewport,
   hasActiveGridAnimations,
+  needsContinuousRendering,
   getCachedRgba,
   formatValue,
   formatTooltipTitle,
@@ -1176,19 +1177,6 @@ export function createStockChartEngine(
     return { min, max };
   }
 
-  function needsContinuousRendering(): boolean {
-    if (state.dataLoadStartTime > 0 && performance.now() - state.dataLoadStartTime < 2000) {
-      return true;
-    }
-
-    return (
-      state.viewportAnimation.active ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state) ||
-      state.revealProgress < 1
-    );
-  }
-
   // Schedule a single render frame (wakes up idle loop)
   function scheduleRender() {
     if (stopped) {
@@ -1212,29 +1200,12 @@ export function createStockChartEngine(
     }
     if (!state.ctx || !state.canvas) return;
 
-    if (deferInitialRenderUntilLODReady && !lodBuildComplete) {
-      if (ssr) {
-        state.rafId = null;
-        return;
-      }
-      state.rafId = rendererScheduler.scheduleFrame(render);
+    // Data installation and LOD publication schedule a frame when ready.
+    if (!lodLevels.length || (deferInitialRenderUntilLODReady && !lodBuildComplete)) {
+      state.rafId = null;
       return;
     }
     deferInitialRenderUntilLODReady = false;
-
-    // Don't render until LOD levels are built
-    if (lodLevels.length === 0) {
-      if (ssr) {
-        state.rafId = null;
-        return;
-      }
-      if (stopped) {
-        state.rafId = null;
-        return;
-      }
-      state.rafId = rendererScheduler.scheduleFrame(render);
-      return;
-    }
 
     const frameStartTime = performance.now();
     updateFPS(state, timestamp);
@@ -1260,15 +1231,7 @@ export function createStockChartEngine(
       emitViewportSync(viewportRequestId);
     }
 
-    // Invalidate cache during animations (including grid fade animations)
-    if (
-      state.viewportAnimation.active ||
-      state.revealProgress < 1 ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state)
-    ) {
-      state.cacheValid = false;
-    }
+    if (hasActiveGridAnimations(state)) state.cacheValid = false;
 
     // Select LOD level
     const lodIdx = selectLODLevel();
@@ -1364,7 +1327,7 @@ export function createStockChartEngine(
     }
 
     // Continue loop only if animations are active
-    if (needsContinuousRendering()) {
+    if (needsContinuousRendering(state, stats)) {
       state.rafId = rendererScheduler.scheduleFrame(render);
     } else {
       state.rafId = null;

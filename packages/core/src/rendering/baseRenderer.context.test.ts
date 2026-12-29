@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { get2dContext, handleBaseMessage, WorkerState } from "./baseRenderer";
+import {
+  get2dContext,
+  handleBaseMessage,
+  updateRevealAnimation,
+  WorkerState,
+} from "./baseRenderer";
 
 function createTransferredCanvas() {
   const setTransform = vi.fn();
@@ -31,6 +36,19 @@ function createInitializedState() {
 }
 
 describe("primary canvas context lifetime", () => {
+  it("repaints the final reveal frame and then reuses it", () => {
+    const state = new WorkerState();
+    state.revealStartTime = 0;
+    state.revealProgress = 0.9;
+    state.cacheValid = true;
+    updateRevealAnimation(state, 10_000);
+    expect(state.revealProgress).toBe(1);
+    expect(state.cacheValid).toBe(false);
+    state.cacheValid = true;
+    updateRevealAnimation(state, 10_016);
+    expect(state.cacheValid).toBe(true);
+  });
+
   it("reuses the transferred context across repeated invalidations and resize", () => {
     const { state, context, getContext, setTransform } = createInitializedState();
 

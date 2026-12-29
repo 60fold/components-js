@@ -433,7 +433,7 @@ export class WorkerState {
   animated = true;
 
   // Animation state
-  revealProgress = 0; // 0-1 for initial data reveal
+  revealProgress = 1; // No reveal is pending until data is installed.
   revealStartTime = 0;
   viewportAnimation: {
     active: boolean;
@@ -2048,6 +2048,7 @@ export function updateRevealAnimation(state: WorkerState, timestamp: number): vo
 
   const elapsed = Math.max(0, timestamp - state.revealStartTime);
   state.revealProgress = Math.min(1, elapsed / ANIMATION.revealDuration);
+  state.cacheValid = false;
 }
 
 export function setYViewport(
@@ -2129,6 +2130,19 @@ export function hasActiveGridAnimations(state: WorkerState): boolean {
     if (alpha > 0 && alpha < 1) return true;
   }
   return false;
+}
+
+export function needsContinuousRendering(state: WorkerState, stats: StatsState): boolean {
+  return (
+    state.viewportAnimation.active ||
+    state.yAnimation.active ||
+    state.revealProgress < 1 ||
+    hasActiveGridAnimations(state) ||
+    // Only stats consumers need an initial FPS sample on an otherwise idle chart.
+    (stats.enabled &&
+      state.dataLoadStartTime > 0 &&
+      performance.now() - state.dataLoadStartTime < 2000)
+  );
 }
 
 export function updateFPS(state: WorkerState, timestamp: number): void {
@@ -3752,6 +3766,11 @@ export function handleBaseMessage(
   switch (type) {
     case "resize":
       if (state.canvas && state.ctx) {
+        // Both renderers paint a resize immediately, replacing the queued frame.
+        if (state.rafId !== null) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
         // The device pixel ratio can change without the element resizing
         // (window dragged to another monitor, browser zoom). Honor an updated
         // dpr supplied with the resize so the backing store stays crisp.

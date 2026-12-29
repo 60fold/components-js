@@ -24,6 +24,7 @@ import {
   startRevealAnimation,
   setYViewport,
   hasActiveGridAnimations,
+  needsContinuousRendering,
   getCachedRgba,
   isOpaqueColor,
   formatValue,
@@ -6007,19 +6008,6 @@ export function createLineChartEngine(
     return { min: globalMin, max: globalMax };
   }
 
-  function needsContinuousRendering(): boolean {
-    if (state.dataLoadStartTime > 0 && performance.now() - state.dataLoadStartTime < 2000) {
-      return true;
-    }
-
-    return (
-      state.viewportAnimation.active ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state) ||
-      state.revealProgress < 1
-    );
-  }
-
   // Schedule a single render frame (wakes up idle loop)
   function scheduleRender() {
     if (stopped) {
@@ -6064,7 +6052,6 @@ export function createLineChartEngine(
     );
     legend.postLayoutIfChanged();
 
-    const wasRevealing = state.revealProgress < 1;
     const previousViewportXMin = state.viewport.xMin;
     const previousViewportXMax = state.viewport.xMax;
     updateViewportAnimation(state, timestamp);
@@ -6084,16 +6071,7 @@ export function createLineChartEngine(
       emitViewportSync(viewportRequestId);
     }
 
-    // Invalidate cache during animations (including grid fade animations)
-    if (
-      state.viewportAnimation.active ||
-      wasRevealing ||
-      state.revealProgress < 1 ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state)
-    ) {
-      state.cacheValid = false;
-    }
+    if (hasActiveGridAnimations(state)) state.cacheValid = false;
 
     if (LINE_RENDER_BENCHMARK_ENABLED) {
       benchmarkPhaseStartedAt = recordBenchmarkPhase(
@@ -6434,7 +6412,7 @@ export function createLineChartEngine(
     }
 
     // Continue loop only if animations are active or streaming data
-    if (needsContinuousRendering()) {
+    if (needsContinuousRendering(state, stats)) {
       state.rafId = rendererScheduler.scheduleFrame(render);
     } else {
       state.rafId = null;

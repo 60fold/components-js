@@ -33,6 +33,7 @@ export {
   isOpaqueColor,
   isRtlTextDirection,
   measureLabelSpace,
+  needsContinuousRendering,
   parseAxisConfig,
   parseAxisCursorUnits,
   parseCrosshairStyle,

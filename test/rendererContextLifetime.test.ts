@@ -80,6 +80,42 @@ describe("renderer primary context lifetime", () => {
   });
 
   it.each(cases)(
+    "$name sleeps while waiting for data and after a static paint",
+    ({ create, data }) => {
+      const { engine } = create({ postMessage() {} }, (w, h) => createCanvasRecorder(w, h).canvas);
+      engine.handleMessage("init", {
+        canvas: createCanvasRecorder(800, 600).canvas,
+        dpr: 1,
+        config: { animated: false },
+      });
+      engine.handleMessage("resize", { width: 800, height: 600, dpr: 1 });
+      vi.advanceTimersByTime(100);
+      expect(vi.getTimerCount()).toBe(0);
+      engine.handleMessage("setData", data);
+      vi.advanceTimersByTime(200);
+      expect(vi.getTimerCount()).toBe(0);
+      engine.handleMessage("stop", {});
+    },
+  );
+
+  it.each(cases)("$name maintains one animation loop across resizes", ({ create, data }) => {
+    const { engine } = create({ postMessage() {} }, (w, h) => createCanvasRecorder(w, h).canvas);
+    engine.handleMessage("init", {
+      canvas: createCanvasRecorder(800, 600).canvas,
+      dpr: 1,
+      config: { animated: true },
+    });
+    engine.handleMessage("setData", data);
+    vi.advanceTimersByTime(120);
+    for (const width of [840, 880, 910]) {
+      engine.handleMessage("resize", { width, height: 600, dpr: 1 });
+    }
+    expect(vi.getTimerCount()).toBe(1);
+    engine.handleMessage("stop", {});
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(cases)(
     "$name redraws after repeated invalidation without reacquiring its context",
     ({ create, data }) => {
       const primary = createCanvasRecorder(800, 600, true);
