@@ -12,8 +12,9 @@ Changes since 1.0.3. No public API changes.
   more of the buffer than the chart retains still rebuilds in the background.
 - Build static Line LOD hierarchies with two scans of the samples instead of
   six: the coarsest and finest summary levels read the samples, and each level
-  between them folds the level below wherever it holds no gap. Levels are
-  published in the same order as before.
+  between them folds the level below wherever it holds no gap. Show the
+  coarse level first, yield between expensive series, and publish the
+  remaining levels together as soon as they are ready.
 - Summarize gap-free adaptive presentation columns without run bookkeeping, and
   search column boundaries once for all series that share the X column.
 - Reuse number and date formatters for Core price, volume, and tooltip-title

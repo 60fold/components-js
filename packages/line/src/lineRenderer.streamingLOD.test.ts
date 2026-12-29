@@ -262,11 +262,11 @@ describe("line streaming LOD snapshots", () => {
     (count) => {
       const chart = harness(2016);
       chart.append(0, 2000);
-      vi.advanceTimersByTime(15);
+      vi.advanceTimersByTime(5);
       chart.append(2000, count);
       if (count === 16) chart.append(2016, 1);
       const received = 2000 + count + (count === 16 ? 1 : 0);
-      vi.advanceTimersByTime(40);
+      vi.advanceTimersByTime(50);
       const actual = chart.render(received - 2016, received - 1);
       expect(actual.stats).toMatchObject({ lodReady: true, lodBuilt: 7 });
 
@@ -373,11 +373,13 @@ describe("line streaming LOD snapshots", () => {
     expect(state.cacheValid).toBe(true);
   });
 
-  it("tracks staged progress during the first progressive LOD build and discards incomplete partial builds when cancelled", () => {
+  it("yields between expensive series and cancels an unpublished partial hierarchy", () => {
     const chart = harness(2048);
     chart.append(0, 2000);
-    // At 16ms buildLODLevels starts (skipping 4096 >= 2000); at 26ms the 1024 level builds.
-    vi.advanceTimersByTime(30);
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 12));
+    vi.advanceTimersToNextTimer();
+    clock.mockRestore();
     const midStats = chart.render(0, 1999).stats;
     expect(midStats.lodReady).toBe(false);
     expect(midStats.lodBuilt as number).toBeGreaterThan(1);
@@ -396,6 +398,31 @@ describe("line streaming LOD snapshots", () => {
     const settledStats = chart.render(0, 1999).stats;
     expect(settledStats.lodReady).toBe(true);
     expect(settledStats.lodBuilt).toBe(settledStats.lodTotal);
+  });
+
+  it("publishes a finished hierarchy without waiting for empty timer ticks", () => {
+    const chart = harness(16_384);
+    chart.append(0, 16_384);
+    vi.advanceTimersToNextTimer();
+    expect(chart.render(0, 16_383).stats.lodReady).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps all series aligned when the ring wraps between tasks", () => {
+    const chart = harness(16_384);
+    chart.append(0, 16_000);
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 12));
+    vi.advanceTimersToNextTimer();
+    clock.mockRestore();
+    chart.append(16_000, 500);
+    expect(chart.render(116, 16_499).stats.lodReady).toBe(false);
+    vi.runAllTimers();
+    const actual = chart.render(116, 16_499);
+    const reference = harness(16_384, true);
+    reference.append(0, 16_500);
+    expect(actual.stats.lodReady).toBe(true);
+    expect(actual.points).toEqual(reference.render(116, 16_499).points);
   });
 
   it("rebuilds LOD hierarchy when updateSeriesAppearance switches between continuous and discrete series types", () => {

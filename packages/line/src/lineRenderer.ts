@@ -1308,9 +1308,6 @@ export function createLineChartEngine(
     series: Float64Array[];
     levels: LODLevel[][];
     rangeLevels: Array<RangeLODLevel[] | null>;
-    // Staged levels built ahead of publication, finest first, so each one can
-    // fold the level below instead of rescanning the raw samples.
-    staged?: LODBuild;
   }
   let activeLODBuild: LODBuild | null = null;
   let lodRebuildRequested = false;
@@ -1800,7 +1797,7 @@ export function createLineChartEngine(
       clearTimeout(lodBuildTimer);
       lodBuildTimer = null;
     }
-    if (!hasCompletedLODBuild && activeLODBuild && lodLevelsBySeries === activeLODBuild.levels) {
+    if (!hasCompletedLODBuild && activeLODBuild) {
       for (const levels of lodLevelsBySeries) {
         if (levels && levels.length > 1) levels.length = 1;
       }
@@ -1908,9 +1905,7 @@ export function createLineChartEngine(
   }
 
   function hasBuiltLOD(): boolean {
-    if (!hasCompletedLODBuild || (activeLODBuild && lodLevelsBySeries === activeLODBuild.levels)) {
-      return false;
-    }
+    if (!hasCompletedLODBuild) return false;
     const levels = lodLevelsBySeries[0];
     return !!levels && levels.some((level) => level.bucketSize > 1 && level.bucketCount > 0);
   }
@@ -2550,18 +2545,36 @@ export function createLineChartEngine(
     };
     if (ringBufferMode && bufferFull) copyLODBuildSource(build, writeIndex);
     activeLODBuild = build;
-    if (!retainLevels) {
-      lodLevelsBySeries = build.levels;
-      rangeLodLevelsBySeries = build.rangeLevels;
-      lodLevelsBuilt = 1;
+    let coarsestIdx = LOD_BUCKET_SIZES.length - 1;
+    while (coarsestIdx > 1 && LOD_BUCKET_SIZES[coarsestIdx] >= sourceDataLength) coarsestIdx--;
+    buildLODLevel(coarsestIdx, sourceDataLength);
+    if (!retainLevels && !ssr) {
+      // Keep every series on the same coarse grid until all finer levels are ready.
+      lodLevelsBySeries = build.levels.map((levels) => levels.slice());
+      rangeLodLevelsBySeries = build.rangeLevels.map((levels) => levels?.slice() ?? null);
+      lodLevelsBuilt = build.levels[0]?.length ?? 1;
     }
 
-    const coarsestIdx = LOD_BUCKET_SIZES.length - 1;
-    buildLODLevel(coarsestIdx, sourceDataLength);
-    resetCachedYMinMax();
-    if (!retainLevels) lodLevelsBuilt = build.levels[0]?.length ?? 1;
+    let nextSeries = 0;
+    const buildRemaining = () => {
+      if (stopped || activeLODBuild !== build) return;
+      lodBuildTimer = null;
+      const deadline = performance.now() + 8;
+      while (nextSeries < build.series.length) {
+        for (let idx = 1; idx < coarsestIdx; idx++) {
+          buildLODLevel(idx, sourceDataLength, nextSeries);
+        }
+        nextSeries++;
+        if (!ssr && nextSeries < build.series.length && performance.now() >= deadline) {
+          lodBuildTimer = rendererScheduler.scheduleTask(buildRemaining, 0);
+          return;
+        }
+      }
+      publishLODLevels(build);
+    };
 
-    buildRemainingLODs(coarsestIdx - 1, build);
+    if (ssr || coarsestIdx === 1) buildRemaining();
+    else lodBuildTimer = rendererScheduler.scheduleTask(buildRemaining, 10);
   }
 
   function getLODXAt(index: number): number {
@@ -3468,12 +3481,13 @@ export function createLineChartEngine(
     };
   }
 
-  function buildLODLevel(levelIdx: number, sourceDataLength: number) {
+  function buildLODLevel(levelIdx: number, sourceDataLength: number, seriesIndex?: number) {
     const bucketSize = LOD_BUCKET_SIZES[levelIdx];
     if (bucketSize >= sourceDataLength && !activeLODBuild!.tail) return;
 
     const xSource = activeLODBuild!.x;
-    for (let s = 0; s < seriesConfig.count; s++) {
+    const endSeries = seriesIndex === undefined ? seriesConfig.count : seriesIndex + 1;
+    for (let s = seriesIndex ?? 0; s < endSeries; s++) {
       const ySource = activeLODBuild!.series[s];
       const finerLevel = findFinerLODLevel(activeLODBuild!.levels[s], bucketSize, sourceDataLength);
       const childrenPerBucket = finerLevel ? bucketSize / finerLevel.bucketSize : 0;
@@ -3648,108 +3662,30 @@ export function createLineChartEngine(
     }
   }
 
-  /**
-   * Build every staged level at or below highestLevelIdx into a private copy
-   * of the build, finest first. Only the finest level scans the raw samples;
-   * each coarser one folds the level below it.
-   */
-  function buildStagedLODLevels(highestLevelIdx: number, build: LODBuild): LODBuild {
-    const staged: LODBuild = {
-      sourceDataLength: build.sourceDataLength,
-      sourceStartIndex: build.sourceStartIndex,
-      x: build.x,
-      series: build.series,
-      levels: build.levels.map((levels) => [levels[0]]),
-      rangeLevels: build.rangeLevels.map((levels) => (levels ? [levels[0]] : null)),
-    };
-    activeLODBuild = staged;
-    try {
-      for (let idx = 1; idx <= highestLevelIdx; idx++) {
-        buildLODLevel(idx, build.sourceDataLength);
-      }
-    } finally {
-      activeLODBuild = build;
+  function publishLODLevels(build: LODBuild) {
+    lodLevelsBySeries = build.levels;
+    rangeLodLevelsBySeries = build.rangeLevels;
+    updateRawLODLevelLengths();
+    activeLODBuild = null;
+    hasCompletedLODBuild = true;
+    lodLevelsBuilt = LOD_BUCKET_SIZES.length;
+    lodBuildComplete = true;
+    stats.nextEmitAt = 0;
+    state.cacheValid = false; // Force re-render with all LODs available
+    state.rangePreviewValid = false; // Re-render preview with final LOD levels
+    resetCachedYMinMax();
+    scheduleRender();
+    if (lodRebuildRequested) {
+      scheduleLODRebuild();
+    } else if (
+      ringBufferMode &&
+      totalPointsReceived !== build.sourceStartIndex + build.sourceDataLength &&
+      !extendStreamingLODLevels()
+    ) {
+      // Samples arrived while this snapshot was building and it cannot be
+      // extended to cover them.
+      scheduleLODRebuild();
     }
-    return staged;
-  }
-
-  function insertLODLevelByBucketSize<T extends { bucketSize: number }>(
-    levels: T[],
-    level: T,
-  ): void {
-    const insertIdx = levels.findIndex((existing) => existing.bucketSize > level.bucketSize);
-    if (insertIdx === -1) levels.push(level);
-    else levels.splice(insertIdx, 0, level);
-  }
-
-  /**
-   * Publish one staged level, coarsest first, exactly as when each level was
-   * built in its own task. The first call builds all of them ahead of time.
-   */
-  function publishStagedLODLevel(levelIdx: number, build: LODBuild): void {
-    build.staged ??= buildStagedLODLevels(levelIdx, build);
-    const bucketSize = LOD_BUCKET_SIZES[levelIdx];
-    for (let s = 0; s < build.levels.length; s++) {
-      const level = build.staged.levels[s]?.find((staged) => staged.bucketSize === bucketSize);
-      if (level) insertLODLevelByBucketSize(build.levels[s], level);
-
-      const rangeLevels = build.rangeLevels[s];
-      const rangeLevel = build.staged.rangeLevels[s]?.find(
-        (staged) => staged.bucketSize === bucketSize,
-      );
-      if (rangeLevels && rangeLevel) insertLODLevelByBucketSize(rangeLevels, rangeLevel);
-    }
-  }
-
-  function buildRemainingLODs(startIdx: number, build: LODBuild) {
-    if (stopped || activeLODBuild !== build) return;
-
-    if (startIdx < 1) {
-      lodLevelsBySeries = build.levels;
-      rangeLodLevelsBySeries = build.rangeLevels;
-      updateRawLODLevelLengths();
-      activeLODBuild = null;
-      hasCompletedLODBuild = true;
-      lodLevelsBuilt = LOD_BUCKET_SIZES.length;
-      lodBuildComplete = true;
-      stats.nextEmitAt = 0;
-      state.cacheValid = false; // Force re-render with all LODs available
-      state.rangePreviewValid = false; // Re-render preview with final LOD levels
-      resetCachedYMinMax();
-      scheduleRender();
-      if (lodRebuildRequested) {
-        scheduleLODRebuild();
-      } else if (
-        ringBufferMode &&
-        totalPointsReceived !== build.sourceStartIndex + build.sourceDataLength &&
-        !extendStreamingLODLevels()
-      ) {
-        // Samples arrived while this snapshot was building and it cannot be
-        // extended to cover them.
-        scheduleLODRebuild();
-      }
-      return;
-    }
-
-    if (ssr) {
-      // Finest first, so every level folds the one below it.
-      for (let idx = 1; idx <= startIdx; idx++) {
-        buildLODLevel(idx, build.sourceDataLength);
-        resetCachedYMinMax();
-        if (lodLevelsBySeries === build.levels) lodLevelsBuilt = build.levels[0]?.length ?? 1;
-      }
-      buildRemainingLODs(0, build);
-      return;
-    }
-
-    lodBuildTimer = rendererScheduler.scheduleTask(() => {
-      if (stopped || activeLODBuild !== build) return;
-      lodBuildTimer = null;
-      publishStagedLODLevel(startIdx, build);
-      resetCachedYMinMax();
-      if (lodLevelsBySeries === build.levels) lodLevelsBuilt = build.levels[0]?.length ?? 1;
-      buildRemainingLODs(startIdx - 1, build);
-    }, 10);
   }
 
   function scheduleLODRebuild(delayMs = 100): void {
