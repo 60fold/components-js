@@ -419,6 +419,12 @@ describe("lineRenderer legend visibility", () => {
 
     messages.length = 0;
     engine.handleMessage("initRingBuffer", { maxPoints: 4, seriesCount: 1 });
+    expect(messages.find((message) => message.type === "viewportSync")).toEqual({
+      type: "viewportSync",
+      viewport: { xMin: 0, xMax: 1 },
+      dataBounds: { xMin: 0, xMax: 1 },
+    });
+    messages.length = 0;
     engine.handleMessage("addDataPoints", {
       timestamps: new Float64Array([100, 200]),
       valuesBySeries: [new Float64Array([5, 6])],

@@ -2505,6 +2505,7 @@ export function parseAxisCursorUnits(ax: Record<string, any>): {
 
 /** Parse tooltip config and apply to worker state */
 export function parseTooltipConfig(state: WorkerState, ls: Record<string, any>): void {
+  resetTooltipRatchet(state);
   if ("backgroundColor" in ls)
     state.tooltipBackgroundColor = ls.backgroundColor || "rgba(22, 33, 62, 0.95)";
   if ("borderColor" in ls) state.tooltipBorderColor = ls.borderColor || "#4a6fa1";
@@ -3478,9 +3479,11 @@ function drawTooltipBackdropBlur(
   ctx.restore();
 }
 
-/** Reset the tooltip width ratchet (call when tooltip is no longer shown). */
+/** Clear the width ratchet and cached callback result when a tooltip becomes obsolete. */
 export function resetTooltipRatchet(state: WorkerState): void {
   state.tooltipRatchetWidth = 0;
+  state.tooltipCustomContent = null;
+  state.tooltipLastDataX = NaN;
 }
 
 /** Render tooltip box with two-column layout (shared between line and stock workers) */
@@ -3828,8 +3831,7 @@ export function handleBaseMessage(
     case "mouseleave":
       state.mouseInChart = false;
       state.pointerType = "mouse";
-      state.tooltipCustomContent = null;
-      state.tooltipLastDataX = NaN;
+      resetTooltipRatchet(state);
       return true;
 
     case "start":

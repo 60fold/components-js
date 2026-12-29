@@ -1694,6 +1694,8 @@ export function createLineChartEngine(
   let hasCompletedLODBuild = false;
 
   function resetRawLODLevels(): void {
+    invalidateDataCaches();
+    resetTooltipRatchet(state);
     hasCompletedLODBuild = false;
     lodLevelsBySeries = [];
     rangeLodLevelsBySeries = [];
@@ -2064,6 +2066,7 @@ export function createLineChartEngine(
   }
 
   function initRingBuffer(maxPoints: number, count: number, nextDataVersion?: number) {
+    const replacingData = dataLength > 0;
     stopped = false;
     // Cancel work for the previous dataset before replacing its storage.
     cancelLODWork();
@@ -2113,6 +2116,7 @@ export function createLineChartEngine(
     resetRawLODLevels();
     lodBuildComplete = false;
     lodLevelsBuilt = 1;
+    if (replacingData) emitViewportSync();
   }
 
   function addDataPoints(timestamps: Float64Array, valuesBySeries: Float64Array[]) {

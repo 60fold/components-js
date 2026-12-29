@@ -787,6 +787,7 @@ export function createStockChartEngine(
   }
 
   function initRingBuffer(maxCandles: number) {
+    const replacingData = dataLength > 0;
     stopped = false;
     cancelLODWork();
     state.viewportAnimation.active = false;
@@ -833,6 +834,10 @@ export function createStockChartEngine(
 
     resetToRawLODLevel();
     lodBuildComplete = false;
+    state.cacheValid = false;
+    state.rangePreviewValid = false;
+    resetTooltipRatchet(state);
+    if (replacingData) emitViewportSync();
   }
 
   function addCandles(
@@ -1237,6 +1242,7 @@ export function createStockChartEngine(
     const { startIdx, endIdx, level } = getVisibleCandles(lodIdx);
     const visibleCount = endIdx - startIdx + 1;
 
+    if (currentLODIndex !== lodIdx) resetTooltipRatchet(state);
     currentLODIndex = lodIdx;
     currentAggregation = level.name;
 
