@@ -80,26 +80,9 @@ export async function loadOHLCVFromCSV(
   if (response.ok === false) {
     throw new Error(`OHLCV request failed (${response.status}): ${url}`);
   }
-  const text = await response.text();
-
-  const trimmed = text.trim();
-  if (!trimmed) {
-    onProgress?.(1);
-    return {
-      timestamp: new Float64Array(0),
-      open: new Float64Array(0),
-      high: new Float64Array(0),
-      low: new Float64Array(0),
-      close: new Float64Array(0),
-      volume: new Float64Array(0),
-      length: 0,
-    };
-  }
-
-  const lines = trimmed.split("\n");
-  const hasHeader = isHeaderLine(lines[0]);
-  const dataLines = hasHeader ? lines.slice(1) : lines;
-  const length = dataLines.length;
+  const lines = (await response.text()).trim().split(/\r?\n\s*/);
+  const start = !lines[0] || isHeaderLine(lines[0]) ? 1 : 0;
+  const length = lines.length - start;
 
   const timestamp = new Float64Array(length);
   const open = new Float64Array(length);
@@ -115,7 +98,7 @@ export async function loadOHLCVFromCSV(
     const end = Math.min(processed + chunkSize, length);
 
     for (let i = processed; i < end; i++) {
-      const parts = dataLines[i].split(",");
+      const parts = lines[i + start].split(",");
       timestamp[i] = parseFloat(parts[0]);
       open[i] = parseFloat(parts[1]);
       high[i] = parseFloat(parts[2]);
@@ -125,12 +108,15 @@ export async function loadOHLCVFromCSV(
     }
 
     processed = end;
-    onProgress?.(processed / length);
-
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (processed < length) {
+      onProgress?.(processed / length);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
 
-  return normalizeOHLCVData({ timestamp, open, high, low, close, volume, length });
+  const data = normalizeOHLCVData({ timestamp, open, high, low, close, volume, length });
+  onProgress?.(1);
+  return data;
 }
 
 /** Generate synthetic OHLCV data for tests and demonstrations. */
@@ -186,10 +172,13 @@ export async function generateOHLCVData(
     }
 
     processed = end;
-    onProgress?.(processed / pointCount);
-
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (processed < pointCount) {
+      onProgress?.(processed / pointCount);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
+
+  onProgress?.(1);
 
   return { timestamp, open, high, low, close, volume, length: pointCount };
 }
