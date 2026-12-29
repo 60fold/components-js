@@ -4066,23 +4066,6 @@ export function createLineChartEngine(
     return ringBufferMode ? totalPointsReceived - dataLength - level.sourceStartIndex : 0;
   }
 
-  function hasLODSourceForRange(
-    level: Pick<LODLevel, "bucketSize" | "sourceDataLength" | "sourceStartIndex">,
-    startIdx: number,
-    endIdx: number,
-  ): boolean {
-    const offset = getLODSourceOffset(level);
-    const firstBucket = Math.max(
-      Math.floor((startIdx + offset) / level.bucketSize),
-      Math.ceil(offset / level.bucketSize),
-    );
-    const lastBucket = Math.min(
-      Math.floor((endIdx + offset) / level.bucketSize),
-      Math.floor(level.sourceDataLength / level.bucketSize) - 1,
-    );
-    return firstBucket <= lastBucket;
-  }
-
   function largestContainedLODIndex(
     levels: Array<{ bucketSize: number; sourceStartIndex: number }>,
     cursor: number,
@@ -5976,7 +5959,28 @@ export function createLineChartEngine(
     let globalMin = Infinity;
     let globalMax = -Infinity;
 
-    const lodThreshold = 1000;
+    // All series share the X grid. Only whole buckets belong to the query.
+    let levelIndex = 0;
+    let startBucket = 0;
+    let endBucket = -1;
+    let firstRawEnd = endIdx;
+    let lastRawStart = endIdx + 1;
+    if (length > 1000) {
+      const levels = lodLevelsBySeries[0];
+      for (let i = levels.length - 1; i >= 1; i--) {
+        const level = levels[i];
+        const size = level.bucketSize;
+        if (Math.ceil(length / size) < 100) continue;
+        const offset = getLODSourceOffset(level);
+        startBucket = Math.ceil((startIdx + offset) / size);
+        endBucket = Math.floor(Math.min(endIdx + offset + 1, level.sourceDataLength) / size) - 1;
+        if (startBucket > endBucket) continue;
+        levelIndex = i;
+        firstRawEnd = startBucket * size - offset - 1;
+        lastRawStart = (endBucket + 1) * size - offset;
+        break;
+      }
+    }
 
     for (let s = 0; s < seriesConfig.count; s++) {
       if (!isSeriesVisible(s)) continue;
@@ -5989,32 +5993,8 @@ export function createLineChartEngine(
 
       const rangeLevels = rangeLodLevelsBySeries[s];
       if (rangeLevels) {
-        let rangeLod: RangeLODLevel | null = null;
-        let firstRawEnd = endIdx;
-        let lastRawStart = endIdx + 1;
-        if (length > lodThreshold && rangeLevels.length > 1) {
-          for (let i = rangeLevels.length - 1; i >= 1; i--) {
-            const candidate = rangeLevels[i];
-            const bucketCount = Math.ceil(length / candidate.bucketSize);
-            if (bucketCount >= 100 && hasLODSourceForRange(candidate, startIdx, endIdx)) {
-              rangeLod = candidate;
-              break;
-            }
-          }
-        }
-
-        if (rangeLod) {
-          const sourceOffset = getLODSourceOffset(rangeLod);
-          const startBucket = Math.max(
-            Math.floor((startIdx + sourceOffset) / rangeLod.bucketSize),
-            Math.ceil(sourceOffset / rangeLod.bucketSize),
-          );
-          const endBucket = Math.min(
-            Math.floor((endIdx + sourceOffset) / rangeLod.bucketSize),
-            Math.floor(rangeLod.sourceDataLength / rangeLod.bucketSize) - 1,
-          );
-          firstRawEnd = startBucket * rangeLod.bucketSize - sourceOffset - 1;
-          lastRawStart = (endBucket + 1) * rangeLod.bucketSize - sourceOffset;
+        if (levelIndex > 0) {
+          const rangeLod = rangeLevels[levelIndex];
 
           for (let b = startBucket; b <= endBucket; b++) {
             const baseIdx = b * 12;
@@ -6049,34 +6029,8 @@ export function createLineChartEngine(
         }
       }
 
-      const lodLevels = lodLevelsBySeries[s];
-
-      let lod: LODLevel | null = null;
-      let firstRawEnd = endIdx;
-      let lastRawStart = endIdx + 1;
-      if (length > lodThreshold && lodLevels.length > 1) {
-        for (let i = lodLevels.length - 1; i >= 1; i--) {
-          const candidate = lodLevels[i];
-          const bucketCount = Math.ceil(length / candidate.bucketSize);
-          if (bucketCount >= 100 && hasLODSourceForRange(candidate, startIdx, endIdx)) {
-            lod = candidate;
-            break;
-          }
-        }
-      }
-
-      if (lod) {
-        const sourceOffset = getLODSourceOffset(lod);
-        const startBucket = Math.max(
-          Math.floor((startIdx + sourceOffset) / lod.bucketSize),
-          Math.ceil(sourceOffset / lod.bucketSize),
-        );
-        const endBucket = Math.min(
-          Math.floor((endIdx + sourceOffset) / lod.bucketSize),
-          Math.floor(lod.sourceDataLength / lod.bucketSize) - 1,
-        );
-        firstRawEnd = startBucket * lod.bucketSize - sourceOffset - 1;
-        lastRawStart = (endBucket + 1) * lod.bucketSize - sourceOffset;
+      if (levelIndex > 0) {
+        const lod = lodLevelsBySeries[s][levelIndex];
 
         for (let b = startBucket; b <= endBucket; b++) {
           const baseIdx = b * 8;

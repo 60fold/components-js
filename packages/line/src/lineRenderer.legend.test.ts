@@ -3115,6 +3115,38 @@ describe("lineRenderer staged LOD", () => {
 });
 
 describe("lineRenderer LOD extrema", () => {
+  it.each(["line", "range", "stream"])(
+    "excludes offscreen spikes in partial %s buckets from autoscale",
+    (type) => {
+      const { engine } = createHarness({
+        animated: false,
+        minViewportRange: 1,
+        rangeSelector: { visible: false },
+        seriesOptions: [{ type: type === "range" ? "range" : "line" }],
+      });
+      const x = Float64Array.from({ length: 4096 }, (_, i) => i);
+      const low = new Float64Array(x.length).fill(1);
+      const high = type === "range" ? new Float64Array(x.length).fill(2) : low;
+      low[100] = -1000;
+      low[103] = -10;
+      high[2100] = 20;
+      high[2103] = 2000;
+      if (type === "stream") {
+        engine.handleMessage("initRingBuffer", { maxPoints: x.length, seriesCount: 1 });
+        engine.handleMessage("addDataPoints", { timestamps: x, valuesBySeries: [low] });
+        engine.handleMessage("addDataPoints", {
+          timestamps: new Float64Array([4096]),
+          valuesBySeries: [new Float64Array([1])],
+        });
+      } else {
+        engine.handleMessage("setData", { x, series: [type === "range" ? { low, high } : low] });
+      }
+
+      engine.handleMessage("setViewportRange", { xMin: 103, xMax: 2100 });
+      expect(getLineEngineState(engine).viewport).toMatchObject({ yMin: -10, yMax: 20 });
+    },
+  );
+
   it("keeps an isolated negative anomaly in a coarse step-series bucket", () => {
     const color = "#123456";
     const { engine, contexts, messages } = createHarness(
