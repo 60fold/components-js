@@ -734,7 +734,7 @@ export function generateIntegrationForVersion(
   }
   if (framework === "angular") {
     notes.push(
-      "Stats collection follows active stats output subscriptions, including programmatic subscribe/unsubscribe changes; statsIntervalMs is the minimum emission interval.",
+      "Stats collection follows active stats output subscriptions, including programmatic subscribe/unsubscribe changes. statsIntervalMs limits regular frame samples. LOD readiness and Line reveal completion can arrive sooner.",
     );
   }
   if (input.component === "stock") {

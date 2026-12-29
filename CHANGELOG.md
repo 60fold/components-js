@@ -41,8 +41,9 @@ Changes since 1.0.3. No changes to public API signatures.
   labels instead of constructing one per label.
 - Track Stock streaming price bounds incrementally and avoid copying a
   contiguous history before it wraps. Reduce work per aggregated candle.
-- Stop idle frame loops, avoid duplicate frames on resize and SSR, and wake
-  an idle chart when performance statistics are enabled.
+- Stop idle frame loops, including two seconds of redundant startup draws,
+  and avoid duplicate frames on resize and SSR. Enabling statistics wakes
+  an idle chart once. Line reports the end of a reveal even when throttled.
 - Stroke long opaque Line series in pieces of 64 segments that share their end
   vertices, which Canvas2D rasterizes faster than one long stroke. Anti-aliasing
   where two pieces meet can differ slightly from a single stroke; translucent

@@ -320,6 +320,7 @@ export function createLineChartEngine(
   let interpolation: "none" | "linear" | "spline" = "linear";
   const ssr = options.ssr ?? false;
   const stats = createStatsState();
+  let reportedPartialReveal = false;
   const benchmarkPhaseDurations = LINE_RENDER_BENCHMARK_ENABLED
     ? new Float64Array(BENCHMARK_PHASE_COUNT)
     : null;
@@ -6370,7 +6371,10 @@ export function createLineChartEngine(
       state.isFirstRender = false;
     }
 
+    // A throttled final reveal can leave consumers waiting on an idle chart.
+    if (reportedPartialReveal && state.revealProgress === 1) stats.nextEmitAt = 0;
     if (shouldEmitStats(stats, timestamp)) {
+      reportedPartialReveal = state.revealProgress < 1;
       const visibleSeriesCount = getVisibleSeriesCount();
       callbacks.postMessage({
         type: "stats",
@@ -6417,8 +6421,7 @@ export function createLineChartEngine(
       return;
     }
 
-    // Continue loop only if animations are active or streaming data
-    if (needsContinuousRendering(state, stats)) {
+    if (needsContinuousRendering(state)) {
       state.rafId = rendererScheduler.scheduleFrame(render);
     } else {
       state.rafId = null;

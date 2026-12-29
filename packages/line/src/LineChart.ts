@@ -373,7 +373,10 @@ export interface LineChartStats {
 }
 
 export interface LineChartStatsOptions {
-  /** Minimum interval between stats updates in milliseconds (default: 250) */
+  /**
+   * Minimum interval between frame samples in milliseconds (default: 250).
+   * LOD readiness and reveal completion may be reported sooner. Idle charts do not redraw for sampling.
+   */
   intervalMs?: number;
 }
 

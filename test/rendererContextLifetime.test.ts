@@ -95,12 +95,42 @@ describe("renderer primary context lifetime", () => {
       engine.handleMessage("setData", data);
       vi.advanceTimersByTime(200);
       expect(vi.getTimerCount()).toBe(0);
-      vi.advanceTimersByTime(3000);
       postMessage.mockClear();
       engine.handleMessage("setStatsConfig", { enabled: true });
       vi.advanceTimersByTime(100);
       expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "stats" }));
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(3000);
       engine.handleMessage("setStatsConfig", { enabled: true });
+      expect(vi.getTimerCount()).toBe(0);
+      engine.handleMessage("stop", {});
+    },
+  );
+
+  it.each(["completed", "interrupted"])(
+    "reports when the Line reveal is %s before going idle",
+    (end) => {
+      const progress: number[] = [];
+      const { engine } = cases[0].create(
+        {
+          postMessage: (message) => {
+            if (message.type === "stats") progress.push(message.revealProgress as number);
+          },
+        },
+        (w, h) => createCanvasRecorder(w, h).canvas,
+      );
+      engine.handleMessage("init", {
+        canvas: createCanvasRecorder(800, 600).canvas,
+        dpr: 1,
+        config: { animated: true },
+      });
+      engine.handleMessage("setStatsConfig", { enabled: true, intervalMs: 10_000 });
+      engine.handleMessage("setData", cases[0].data);
+      vi.advanceTimersByTime(100);
+      expect(progress.at(-1)).toBeLessThan(1);
+      if (end === "interrupted") engine.handleMessage("invalidateCache", {});
+      vi.advanceTimersByTime(1000);
+      expect(progress.at(-1)).toBe(1);
       expect(vi.getTimerCount()).toBe(0);
       engine.handleMessage("stop", {});
     },

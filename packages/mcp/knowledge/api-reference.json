@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceHash": "a725f7f42e78f76b4ba3e8e0b5696a81f56845085e81b485fa8beb3a1b8fb579",
+  "sourceHash": "49d2fdb557e8d2337d7f10c0a5d357711ac25113e7ceb5acbf589aef39a8c584",
   "packages": [
     {
       "name": "@sixtyfold/angular",
@@ -7729,7 +7729,7 @@
                   "name": "intervalMs",
                   "kind": "property",
                   "optional": true,
-                  "description": "Minimum interval between stats updates in milliseconds (default: 250)",
+                  "description": "Minimum interval between frame samples in milliseconds (default: 250). LOD readiness and reveal completion may be reported sooner. Idle charts do not redraw for sampling.",
                   "signature": "intervalMs: number"
                 }
               ]
@@ -14499,7 +14499,7 @@
                   "name": "intervalMs",
                   "kind": "property",
                   "optional": true,
-                  "description": "Minimum interval between stats updates in milliseconds (default: 250)",
+                  "description": "Minimum interval between frame samples in milliseconds (default: 250). LOD readiness may be reported sooner. Idle charts do not redraw for sampling.",
                   "signature": "intervalMs: number"
                 }
               ]

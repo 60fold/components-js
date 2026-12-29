@@ -1333,8 +1333,7 @@ export function createStockChartEngine(
       return;
     }
 
-    // Continue loop only if animations are active
-    if (needsContinuousRendering(state, stats)) {
+    if (needsContinuousRendering(state)) {
       state.rafId = rendererScheduler.scheduleFrame(render);
     } else {
       state.rafId = null;

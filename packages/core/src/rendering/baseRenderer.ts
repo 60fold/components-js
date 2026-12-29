@@ -2101,16 +2101,12 @@ export function hasActiveGridAnimations(state: WorkerState): boolean {
   return false;
 }
 
-export function needsContinuousRendering(state: WorkerState, stats: StatsState): boolean {
+export function needsContinuousRendering(state: WorkerState): boolean {
   return (
     state.viewportAnimation.active ||
     state.yAnimation.active ||
     state.revealProgress < 1 ||
-    hasActiveGridAnimations(state) ||
-    // Only stats consumers need an initial FPS sample on an otherwise idle chart.
-    (stats.enabled &&
-      state.dataLoadStartTime > 0 &&
-      performance.now() - state.dataLoadStartTime < 2000)
+    hasActiveGridAnimations(state)
   );
 }
 
