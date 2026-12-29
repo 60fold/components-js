@@ -211,9 +211,14 @@ jobs:
             pnpm --filter "@sixtyfold/${RELEASE_PACKAGE}" run build
           fi
 
+          notes="docs/releases/${RELEASE_VERSION}.md"
           for directory in "${packages[@]}"; do
             package_dir="packages/${directory}"
             if [ "${directory}" = "angular" ]; then package_dir="${package_dir}/dist"; fi
+            if [ -s "${notes}" ]; then
+              printf '\n' >> "${package_dir}/README.md"
+              cat "${notes}" >> "${package_dir}/README.md"
+            fi
             pnpm --dir "${package_dir}" pack --pack-destination "${pack_dir}"
           done
 
@@ -316,13 +321,13 @@ jobs:
           const packageUrl = `https://registry.npmjs.org/${encodeURIComponent(packageName)}`;
           const versionUrl = `${packageUrl}/${encodeURIComponent(version)}`;
 
-          for (let attempt = 1; attempt <= 12; attempt += 1) {
+          // npm can accept a publish several minutes before both endpoints agree.
+          const options = { headers: { "cache-control": "no-cache" }, redirect: "error" };
+          for (let attempt = 0; attempt <= 36; attempt += 1) {
+            if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 10_000));
             const [versionResponse, packageResponse] = await Promise.all([
-              fetch(versionUrl, { redirect: "error" }),
-              fetch(`${packageUrl}?release_check=${Date.now()}`, {
-                headers: { "cache-control": "no-cache" },
-                redirect: "error",
-              }),
+              fetch(versionUrl, options),
+              fetch(`${packageUrl}?release_check=${Date.now()}`, options),
             ]);
             if (versionResponse.ok && packageResponse.ok) {
               const [metadata, packument] = await Promise.all([
@@ -344,10 +349,9 @@ jobs:
                   `${versionResponse.status}/${packageResponse.status}.`,
               );
             }
-            await new Promise((resolve) => setTimeout(resolve, 10_000));
           }
           throw new Error(
-            `npm did not expose ${packageName}@${version} on ${tag} within two minutes.`,
+            `npm did not expose ${packageName}@${version} on ${tag} within six minutes.`,
           );
           NODE
           }
@@ -435,6 +439,7 @@ jobs:
           else
             packages=("${RELEASE_PACKAGE}")
           fi
+          notes="docs/releases/${RELEASE_VERSION}.md"
           for directory in "${packages[@]}"; do
             tag="${directory}-v${RELEASE_VERSION}"
             if gh release view "${tag}" >/dev/null 2>&1; then
@@ -449,8 +454,12 @@ jobs:
               "${tag}"
               --target "${RELEASE_SOURCE_COMMIT}"
               --title "@sixtyfold/${directory} ${RELEASE_VERSION}"
-              --generate-notes
             )
+            if [ -s "${notes}" ]; then
+              arguments+=(--notes-file "${notes}")
+            else
+              arguments+=(--generate-notes)
+            fi
             if [ "${RELEASE_CHANNEL}" = "rc" ]; then
               arguments+=(--prerelease --latest=false)
             else

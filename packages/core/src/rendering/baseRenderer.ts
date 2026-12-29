@@ -33,6 +33,8 @@ import {
   ensurePositiveSpan,
 } from "../chart/chartUtils.js";
 import type { TimeFormatOptions } from "../chart/chartUtils.js";
+import { formatDateTime } from "../chart/dateTimeFormat.js";
+import { isOpaqueColor } from "./colorCache.js";
 import type { UnitOptions, TextDirection, TextAlign } from "../types/units.js";
 import { formatValue } from "../types/units.js";
 import type {
@@ -200,14 +202,15 @@ export function createStatsState(): StatsState {
   };
 }
 
-/** Apply partial stats config message.
+/** Apply partial stats config and report when a new subscriber needs an initial frame.
  * - `enabled` omitted: keep previous enabled state
  * - `intervalMs` omitted/invalid: keep previous interval
  */
 export function applyStatsConfigFromMessage(
   stats: StatsState,
   data: Record<string, unknown>,
-): void {
+): boolean {
+  const wasEnabled = stats.enabled;
   let changed = false;
   if (Object.prototype.hasOwnProperty.call(data, "enabled")) {
     stats.enabled = Boolean(data.enabled);
@@ -227,6 +230,7 @@ export function applyStatsConfigFromMessage(
     // Allow immediate emission after config changes (or disable takes effect immediately).
     stats.nextEmitAt = 0;
   }
+  return !wasEnabled && stats.enabled;
 }
 
 export function shouldEmitStats(stats: StatsState, timestamp: number): boolean {
@@ -433,7 +437,7 @@ export class WorkerState {
   animated = true;
 
   // Animation state
-  revealProgress = 0; // 0-1 for initial data reveal
+  revealProgress = 1; // No reveal is pending until data is installed.
   revealStartTime = 0;
   viewportAnimation: {
     active: boolean;
@@ -606,6 +610,7 @@ export class WorkerState {
 
   // Background customization
   chartBackground: string | GradientOptions | ImageOptions = COLORS.background;
+  opaqueBackground = true;
 
   // Range selector style
   rangeBorderRadius = 4;
@@ -719,8 +724,9 @@ export class WorkerState {
     );
   }
 
-  ensureCache(): void {
-    if (!this.canvas) return;
+  /** Prepare both surfaces and report whether the cached plot needs redrawing. */
+  ensureCache(): boolean {
+    if (!this.canvas) return false;
 
     if (
       !this.cacheCanvas ||
@@ -732,6 +738,13 @@ export class WorkerState {
       this.cacheCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       this.cacheValid = false;
     }
+    const redraw = !this.cacheValid || this.viewportChanged();
+    // Translucent fills and contained images can expose old plot and overlay pixels.
+    if (!this.opaqueBackground) {
+      this.ctx?.clearRect(0, 0, this.width, this.height);
+      if (redraw) this.cacheCtx!.clearRect(0, 0, this.width, this.height);
+    }
+    return redraw;
   }
 
   saveViewport(): void {
@@ -840,6 +853,12 @@ export function replaceChartBackground(state: WorkerState, background: Backgroun
     releaseOwnedImageBitmap(state, previous.image);
   }
   state.chartBackground = background;
+  state.opaqueBackground =
+    typeof background === "string"
+      ? isOpaqueColor(background)
+      : background.type === "gradient" &&
+        background.colors[0] !== undefined &&
+        background.colors.every((color) => typeof color === "string" && isOpaqueColor(color));
 }
 
 function retainOwnedImageBitmap(state: WorkerState, image: object): void {
@@ -856,7 +875,8 @@ function releaseOwnedImageBitmap(state: WorkerState, image: object): void {
   (image as { close?: () => void }).close?.();
 }
 
-export { colorCache, getCachedRgba, isOpaqueColor, normalizeColor } from "./colorCache.js";
+export { colorCache, getCachedRgba, normalizeColor } from "./colorCache.js";
+export { isOpaqueColor };
 
 // Reused because drawGrid is not reentrant and runs on every frame.
 const gridScratchXValues = new Set<number>();
@@ -1001,13 +1021,13 @@ export function drawGrid(ctx: RenderContext2D, state: WorkerState, useTimeAxis =
  *  When format is null, auto-detects: values > 1e9 are treated as timestamps. */
 export function formatTooltipTitle(value: number, format: XAxisFormat | null): string {
   if (format === "time" || isTimeFormatOptions(format) || (format === null && value > 1e9)) {
-    const isMilliseconds = value > 1e11;
+    const isMilliseconds = Math.abs(value) > 1e11;
     const tsMs = isMilliseconds ? value : value * 1000;
     const timeOptions = isTimeFormatOptions(format) ? format : undefined;
-    return new Date(tsMs).toLocaleString(
-      timeOptions?.locale,
-      buildIntlDateTimeOptions(timeOptions),
-    );
+    const date = new Date(tsMs);
+    return Number.isNaN(date.getTime())
+      ? date.toString()
+      : formatDateTime(date, timeOptions, "tooltip");
   } else if (format === "number" || format === null) {
     return value.toFixed(0);
   } else {
@@ -1019,18 +1039,8 @@ function isTimeFormatOptions(format: XAxisFormat | null): format is TimeFormatOp
   return !!format && typeof format === "object" && (format as TimeFormatOptions).type === "time";
 }
 
-function buildIntlDateTimeOptions(
-  options: TimeFormatOptions | undefined,
-): Intl.DateTimeFormatOptions | undefined {
-  if (!options?.timeZone && typeof options?.hour12 !== "boolean") return undefined;
-  const out: Intl.DateTimeFormatOptions = {};
-  if (options.timeZone) out.timeZone = options.timeZone;
-  if (typeof options.hour12 === "boolean") out.hour12 = options.hour12;
-  return out;
-}
-
 // Format X-axis label based on axis format
-function formatXLabel(x: number, xRange: number, format: XAxisFormat): string {
+export function formatXLabel(x: number, xRange: number, format: XAxisFormat): string {
   if (format === "time" || isTimeFormatOptions(format)) {
     return formatTimeLabel(x, xRange, isTimeFormatOptions(format) ? format : undefined);
   } else if (format === "number") {
@@ -1071,7 +1081,7 @@ export function drawAxes(
   ctx: RenderContext2D,
   state: WorkerState,
   formatY?: (y: number) => string,
-  formatXOverride?: (x: number, xRange: number) => string,
+  formatX = formatXLabel,
 ): void {
   ctx.strokeStyle = state.axisColor;
 
@@ -1174,9 +1184,7 @@ export function drawAxes(
     for (const [x, alpha] of state.xGridAlphas) {
       ctx.globalAlpha = alpha;
       const screenX = state.padding.left + ((x - state.viewport.xMin) / xRange) * state.chartWidth;
-      const label = formatXOverride
-        ? formatXOverride(x, xRange)
-        : formatXLabel(x, xRange, state.bottomAxisFormat);
+      const label = formatX(x, xRange, state.bottomAxisFormat);
       applyCanvasTextDirection(ctx, state, label);
       ctx.fillText(label, screenX, bottomLabelY);
     }
@@ -1200,9 +1208,7 @@ export function drawAxes(
     for (const [x, alpha] of state.xGridAlphas) {
       ctx.globalAlpha = alpha;
       const screenX = state.padding.left + ((x - state.viewport.xMin) / xRange) * state.chartWidth;
-      const label = formatXOverride
-        ? formatXOverride(x, xRange)
-        : formatXLabel(x, xRange, state.topAxisFormat);
+      const label = formatX(x, xRange, state.topAxisFormat);
       applyCanvasTextDirection(ctx, state, label);
       ctx.fillText(label, screenX, topLabelY);
     }
@@ -1469,7 +1475,7 @@ export function drawAxisLabel(
   ctx: RenderContext2D,
   state: WorkerState,
   defaultFormat: (y: number) => string = (y) => y.toFixed(2),
-  formatXOverride?: (x: number, xRange: number) => string,
+  formatX = formatXLabel,
 ): void {
   if (
     !state.showLeftAxisLabel &&
@@ -1537,9 +1543,7 @@ export function drawAxisLabel(
 
     const xText = state.bottomAxisLabelUnit
       ? formatValue(dataX, state.bottomAxisLabelUnit)
-      : formatXOverride
-        ? formatXOverride(dataX, xRange)
-        : formatXLabel(dataX, xRange, state.bottomAxisFormat);
+      : formatX(dataX, xRange, state.bottomAxisFormat);
     applyCanvasTextDirection(ctx, state, xText);
     const xWidth = ctx.measureText(xText).width + 10;
     const minX = state.padding.left;
@@ -1561,9 +1565,7 @@ export function drawAxisLabel(
 
     const xText = state.topAxisLabelUnit
       ? formatValue(dataX, state.topAxisLabelUnit)
-      : formatXOverride
-        ? formatXOverride(dataX, xRange)
-        : formatXLabel(dataX, xRange, state.topAxisFormat);
+      : formatX(dataX, xRange, state.topAxisFormat);
     applyCanvasTextDirection(ctx, state, xText);
     const xWidth = ctx.measureText(xText).width + 10;
     const minX = state.padding.left;
@@ -1914,28 +1916,27 @@ export function resetAnimated(state: WorkerState, timestamp: number): void {
   };
 }
 
-// Set viewport range (instant). Supports partial updates — omit xMin or xMax
-// to keep the current value (used for single-handle drags).
 export function setViewportRange(
   state: WorkerState,
   xMin: number | undefined,
   xMax: number | undefined,
   minRange: number,
+  animated = false,
 ): void {
-  const newXMin =
-    xMin !== undefined
-      ? Math.max(state.dataBounds.xMin, Math.min(state.dataBounds.xMax, xMin))
-      : state.viewport.xMin;
-  const newXMax =
-    xMax !== undefined
-      ? Math.max(state.dataBounds.xMin, Math.min(state.dataBounds.xMax, xMax))
-      : state.viewport.xMax;
-
-  // Ensure min < max (safety net for handle crossover)
-  const lo = Math.min(newXMin, newXMax);
-  const hi = Math.max(newXMin, newXMax);
-
+  // Partial updates compose against the last accepted target, even mid-animation.
+  const current = state.viewportAnimation.active
+    ? state.viewportAnimation.toViewport
+    : state.viewport;
+  const left = xMin ?? current.xMin;
+  const right = xMax ?? current.xMax;
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return;
+  const lo = Math.max(state.dataBounds.xMin, Math.min(left, right));
+  const hi = Math.min(state.dataBounds.xMax, Math.max(left, right));
   if (hi - lo < minRange) return;
+  if (animated) {
+    setViewportRangeAnimated(state, lo, hi, minRange, performance.now());
+    return;
+  }
 
   state.viewport.xMin = lo;
   state.viewport.xMax = hi;
@@ -2016,6 +2017,7 @@ export function updateRevealAnimation(state: WorkerState, timestamp: number): vo
 
   const elapsed = Math.max(0, timestamp - state.revealStartTime);
   state.revealProgress = Math.min(1, elapsed / ANIMATION.revealDuration);
+  state.cacheValid = false;
 }
 
 export function setYViewport(
@@ -2097,6 +2099,15 @@ export function hasActiveGridAnimations(state: WorkerState): boolean {
     if (alpha > 0 && alpha < 1) return true;
   }
   return false;
+}
+
+export function needsContinuousRendering(state: WorkerState): boolean {
+  return (
+    state.viewportAnimation.active ||
+    state.yAnimation.active ||
+    state.revealProgress < 1 ||
+    hasActiveGridAnimations(state)
+  );
 }
 
 export function updateFPS(state: WorkerState, timestamp: number): void {
@@ -2509,6 +2520,7 @@ export function parseAxisCursorUnits(ax: Record<string, any>): {
 
 /** Parse tooltip config and apply to worker state */
 export function parseTooltipConfig(state: WorkerState, ls: Record<string, any>): void {
+  resetTooltipRatchet(state);
   if ("backgroundColor" in ls)
     state.tooltipBackgroundColor = ls.backgroundColor || "rgba(22, 33, 62, 0.95)";
   if ("borderColor" in ls) state.tooltipBorderColor = ls.borderColor || "#4a6fa1";
@@ -3482,9 +3494,11 @@ function drawTooltipBackdropBlur(
   ctx.restore();
 }
 
-/** Reset the tooltip width ratchet (call when tooltip is no longer shown). */
+/** Clear the width ratchet and cached callback result when a tooltip becomes obsolete. */
 export function resetTooltipRatchet(state: WorkerState): void {
   state.tooltipRatchetWidth = 0;
+  state.tooltipCustomContent = null;
+  state.tooltipLastDataX = NaN;
 }
 
 /** Render tooltip box with two-column layout (shared between line and stock workers) */
@@ -3720,6 +3734,11 @@ export function handleBaseMessage(
   switch (type) {
     case "resize":
       if (state.canvas && state.ctx) {
+        // Both renderers paint a resize immediately, replacing the queued frame.
+        if (state.rafId !== null) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
         // The device pixel ratio can change without the element resizing
         // (window dragged to another monitor, browser zoom). Honor an updated
         // dpr supplied with the resize so the backing store stays crisp.
@@ -3729,9 +3748,14 @@ export function handleBaseMessage(
         // Floor the backing-store size. Browsers coerce canvas.width/height to
         // an integer (truncating) anyway; flooring here keeps node-canvas (SSR)
         // consistent with both the browser and the SSR pre-size.
-        state.canvas.width = Math.floor((data.width as number) * state.dpr);
-        state.canvas.height = Math.floor((data.height as number) * state.dpr);
+        const width = Math.floor((data.width as number) * state.dpr);
+        const height = Math.floor((data.height as number) * state.dpr);
+        // Even a same-value assignment resets the backing store.
+        if (state.canvas.width !== width) state.canvas.width = width;
+        if (state.canvas.height !== height) state.canvas.height = height;
         state.ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+        // Browser zoom can change DPR while leaving the backing size unchanged.
+        state.cacheCtx?.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
         state.updateDimensions();
         state.cacheValid = false;
         state.rangePreviewValid = false;
@@ -3796,23 +3820,15 @@ export function handleBaseMessage(
       return true;
 
     case "setViewportRange":
+    case "setViewportRangeAnimated":
       setViewportRange(
         state,
         data.xMin as number | undefined,
         data.xMax as number | undefined,
         minRange,
+        type === "setViewportRangeAnimated",
       );
-      gridSnapStates.add(state);
-      return true;
-
-    case "setViewportRangeAnimated":
-      setViewportRangeAnimated(
-        state,
-        data.xMin as number,
-        data.xMax as number,
-        minRange,
-        performance.now(),
-      );
+      if (type === "setViewportRange") gridSnapStates.add(state);
       return true;
 
     case "setSelection":
@@ -3835,8 +3851,7 @@ export function handleBaseMessage(
     case "mouseleave":
       state.mouseInChart = false;
       state.pointerType = "mouse";
-      state.tooltipCustomContent = null;
-      state.tooltipLastDataX = NaN;
+      resetTooltipRatchet(state);
       return true;
 
     case "start":

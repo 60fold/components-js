@@ -227,6 +227,7 @@ export class SixtyfoldLineChartComponent implements AfterViewInit, OnChanges, On
         if (this.data && this.data !== this.appliedData) {
           installLineData(chart, this.data, this.dataUpdateOptions);
           this.appliedData = this.data;
+          this.appliedViewport = undefined;
         }
         if (this.appearance && this.appearance !== this.appliedAppearance) {
           chart.updateAppearance(this.appearance);

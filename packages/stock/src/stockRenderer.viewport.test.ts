@@ -315,6 +315,35 @@ describe("stock renderer viewport synchronization", () => {
     });
   });
 
+  it("formats market timestamps independently for the top and bottom axes", () => {
+    const text: RecordedText[] = [];
+    const { engine } = createHarness(false, HOUR, 800, "market", text);
+    const start = Date.UTC(2024, 0, 1);
+    const timestamp = Float64Array.from({ length: 10 }, (_, i) => start + i * HOUR);
+    const values = new Float64Array(timestamp.length).fill(10);
+    engine.handleMessage("setData", {
+      timestamp,
+      open: values,
+      high: values,
+      low: values,
+      close: values,
+      volume: values,
+    });
+    text.length = 0;
+    engine.handleMessage("updateAppearance", {
+      patch: {
+        axis: {
+          top: { visible: true, format: "number" },
+          bottom: { format: { type: "time", locale: "en-GB", timeZone: "Asia/Tokyo" } },
+        },
+      },
+    });
+    const labels = text.map((draw) => draw.text);
+    expect(labels).toContain(String(start));
+    expect(labels).toContain("09:00");
+    engine.handleMessage("stop", {});
+  });
+
   it("moves data-anchored market-time grid labels while panning", () => {
     const textDraws: RecordedText[] = [];
     const { engine } = createHarness(false, HOUR, 800, "market", textDraws);

@@ -802,8 +802,7 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
   private hoverKeyboardActive = false;
   private readonly allowsDomImageOverlaySources: boolean;
   private readonly workerTransferEnabled: boolean;
-  private overlayVersion = 0;
-  private overlayResolutionAbortController: AbortController | null = null;
+  private pendingOverlay: { overlay: OverlayOptions; controller: AbortController } | null = null;
   private padding: { top: number; right: number; bottom: number; left: number };
   private paddingBase: { top: number; right: number; bottom: number; left: number };
   private resizeObserver: ResizeObserver | null = null;
@@ -1130,7 +1129,6 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     this.workerTransferEnabled =
       useOffscreen && typeof canvas.transferControlToOffscreen === "function";
     this.allowsDomImageOverlaySources = !this.workerTransferEnabled;
-    this.ensureKeyboardAnnouncementRegion();
 
     // Axis visibility (from new consolidated axis config)
     const defaultLeftAxis = extraConfig.defaultLeftAxis as boolean | undefined;
@@ -1163,26 +1161,6 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     // Consumers may choose not to await initialize(); keep lifecycle rejection
     // deterministic without creating an unhandled-rejection side channel.
     void this.readyPromise.catch(() => {});
-
-    this.worker = rendererFactory();
-    this.worker.onmessage = this.handleWorkerMessage.bind(this);
-    this.worker.onerror = this.handleRendererError;
-    this.worker.onmessageerror = this.handleRendererMessageError;
-    this.startRendererInitializationWatchdog();
-
-    let initCanvas: HTMLCanvasElement | OffscreenCanvas = canvas;
-    const transferList: Transferable[] = [];
-    const transferSet = new Set<Transferable>();
-    const addTransferable = (value: Transferable): void => {
-      if (transferSet.has(value)) return;
-      transferSet.add(value);
-      transferList.push(value);
-    };
-    if (this.workerTransferEnabled) {
-      const offscreen = canvas.transferControlToOffscreen();
-      initCanvas = offscreen;
-      addTransferable(offscreen);
-    }
 
     // Both renderer transports clone caller-supplied ImageBitmaps. Mark the
     // receiver's clone as renderer-owned without consuming the public handle.
@@ -1225,17 +1203,31 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       ...extraConfig,
     });
 
-    this.worker.postMessage(
-      {
-        type: "init",
-        canvas: initCanvas,
-        dpr: window.devicePixelRatio || 1,
-        config: rendererConfig,
-      },
-      transferList.length ? transferList : undefined,
-    );
+    this.worker = rendererFactory();
+    this.worker.onmessage = this.handleWorkerMessage.bind(this);
+    this.worker.onerror = this.handleRendererError;
+    this.worker.onmessageerror = this.handleRendererMessageError;
+    try {
+      const offscreen = this.workerTransferEnabled ? canvas.transferControlToOffscreen() : null;
+      this.worker.postMessage(
+        {
+          type: "init",
+          canvas: offscreen ?? canvas,
+          dpr: window.devicePixelRatio || 1,
+          config: rendererConfig,
+        },
+        offscreen ? [offscreen] : undefined,
+      );
+    } catch (error) {
+      this.worker.terminate();
+      throw error;
+    }
+    if (this.destroyed) return;
+    this.startRendererInitializationWatchdog();
+    this.ensureKeyboardAnnouncementRegion();
 
     if (hasDeferredImages && options.overlay) {
+      this.optionsShadow.overlay = deepClone(initOverlay);
       this.resolveOverlayWithoutUnhandledRejection(options.overlay);
     }
 
@@ -2415,10 +2407,10 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
   async setOverlay(overlay: OverlayOptions): Promise<void> {
     if (this.destroyed) return;
     this.flushViewportInputs();
-    this.overlayResolutionAbortController?.abort();
+    overlay = deepClone(overlay);
+    this.pendingOverlay?.controller.abort();
     const controller = new AbortController();
-    this.overlayResolutionAbortController = controller;
-    const version = ++this.overlayVersion;
+    this.pendingOverlay = { overlay, controller };
     let resolution: {
       overlay: OverlayOptions;
       transfer: Transferable[];
@@ -2439,10 +2431,8 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
         resolution = { overlay: snapshotOverlay(overlay), transfer: [], failures: [] };
       }
     } catch (error) {
-      if (this.overlayResolutionAbortController === controller) {
-        this.overlayResolutionAbortController = null;
-      }
-      if (controller.signal.aborted || this.destroyed || version !== this.overlayVersion) return;
+      if (controller.signal.aborted) return;
+      this.pendingOverlay = null;
       this.throwOverlayError([{ source: "[overlay]", error }]);
     }
     let resolved = resolution.overlay;
@@ -2452,17 +2442,16 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
         await this.initialize();
       } catch (error) {
         closeOwnedOverlayImageSources(resolved);
-        if (controller.signal.aborted || this.destroyed || version !== this.overlayVersion) return;
+        if (controller.signal.aborted) return;
+        this.pendingOverlay = null;
         throw error;
       }
     }
-    if (this.destroyed || version !== this.overlayVersion || controller.signal.aborted) {
+    if (controller.signal.aborted) {
       closeOwnedOverlayImageSources(resolved);
       return;
     }
-    if (this.overlayResolutionAbortController === controller) {
-      this.overlayResolutionAbortController = null;
-    }
+    this.pendingOverlay = null;
     if (filterDetached) {
       const filtered = filterDetached(resolved);
       resolved = filtered.overlay;
@@ -2486,7 +2475,7 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       failures.push({ source: "[overlay renderer delivery]", error });
       this.throwOverlayError(failures);
     }
-    this.optionsShadow.overlay = deepClone(overlay);
+    this.optionsShadow.overlay = overlay;
     if (failures.length > 0) {
       this.throwOverlayError(failures);
     }
@@ -2565,14 +2554,14 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     const chartBackgroundUnchanged =
       patch.chartBackground !== undefined &&
       configSnapshotsEqual(this.optionsShadow.chartBackground, patch.chartBackground);
-    const overlayUnchanged =
-      patch.overlay !== undefined &&
-      configSnapshotsEqual(this.optionsShadow.overlay, patch.overlay);
     if (patch.tooltip) {
       this.applyTooltipAppearancePatch(patch.tooltip as Record<string, any>);
     }
-    // Update shadow state
-    deepMerge(this.optionsShadow, patch as Record<string, any>);
+    // Keep the installed overlay until its replacement has resolved successfully.
+    const rendererPatch = deepClone(patch as Record<string, any>);
+    const overlay = rendererPatch.overlay as OverlayOptions | undefined;
+    delete rendererPatch.overlay;
+    deepMerge(this.optionsShadow, rendererPatch);
     // Background variants are replacements, not recursively mergeable patches.
     // Replacing the snapshot prevents fields from a prior gradient/image variant
     // from defeating identity-based no-op detection after a type transition.
@@ -2581,14 +2570,6 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     }
     this.syncRangeSelectorAppearanceState(patch);
 
-    // The renderer's label parser does reset-then-reparse, so send the full merged
-    // labels instead of just the patch to avoid dropping unmentioned labels.
-    // Keep main-thread delivery consistent with Worker structured-clone
-    // semantics. Appearance objects are small control-plane payloads, so a
-    // defensive snapshot avoids retaining frozen or subsequently mutated
-    // caller objects without touching large chart data buffers.
-    const rendererPatch = deepClone(patch as Record<string, any>);
-    delete rendererPatch.overlay;
     if (chartBackgroundUnchanged) delete rendererPatch.chartBackground;
     const rendererBackground = rendererPatch.chartBackground;
     if (
@@ -2612,19 +2593,27 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       rendererPatch.tooltip = serializableTooltip;
     }
     if (rendererPatch.labels) {
+      // The renderer replaces all labels, including those omitted from the patch.
       rendererPatch.labels = deepClone(this.optionsShadow.labels);
     }
 
     // Overlay handling: if no image items need URL→ImageBitmap resolution, resolve
     // synchronously so it participates in batch semantics. Otherwise fall back to
     // the async setOverlay pipeline (which can't be batched).
-    if (patch.overlay && !overlayUnchanged) {
-      const merged = this.optionsShadow.overlay as OverlayOptions;
-      if (overlayNeedsAsyncResolution(merged, this.allowsDomImageOverlaySources)) {
-        this.resolveOverlayWithoutUnhandledRejection(merged);
+    if (
+      overlay?.items &&
+      !configSnapshotsEqual(
+        this.pendingOverlay?.overlay ?? this.optionsShadow.overlay,
+        patch.overlay,
+      )
+    ) {
+      if (overlayNeedsAsyncResolution(overlay, this.allowsDomImageOverlaySources)) {
+        this.resolveOverlayWithoutUnhandledRejection(overlay);
       } else {
+        this.pendingOverlay?.controller.abort();
+        this.pendingOverlay = null;
         // Always snapshot so later batch mutations don't corrupt queued messages.
-        const snapshot = snapshotOverlay(merged);
+        const snapshot = snapshotOverlay(overlay);
         const sharesBackgroundImage =
           rendererBackground?.type === "image" &&
           snapshot.items.some(
@@ -2638,6 +2627,7 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
         } else {
           this.postMessageBatched({ type: "setOverlay", overlay: snapshot });
         }
+        this.optionsShadow.overlay = overlay;
       }
     }
 
@@ -2706,13 +2696,17 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     if (this.destroyed) return;
     this.flushViewportInputs();
     const animated = options?.animated ?? this.animated;
-    const resolvedXMin = viewport.xMin ?? this.lastKnownViewport.xMin;
-    const resolvedXMax = viewport.xMax ?? this.lastKnownViewport.xMax;
+    const { xMin, xMax } = viewport;
+    if (
+      (xMin !== undefined && !Number.isFinite(xMin)) ||
+      (xMax !== undefined && !Number.isFinite(xMax))
+    )
+      return;
 
-    // Clamp to data bounds (mirrors renderer logic in baseRenderer.ts).
-    // The renderer also rejects ranges below a chart-specific minRange
-    // (e.g. 10 for line, 1 hour for stock). We skip the local update
-    // when the clamped range collapses so getViewport() doesn't diverge.
+    // Predict getViewport() locally, but let the renderer apply the original
+    // request after any pending data installs, stream appends or range changes.
+    const resolvedXMin = xMin ?? this.lastKnownViewport.xMin;
+    const resolvedXMax = xMax ?? this.lastKnownViewport.xMax;
     const db = this.dataBounds;
     const clampedMin = Math.max(db.xMin, Math.min(db.xMax, resolvedXMin));
     const clampedMax = Math.max(db.xMin, Math.min(db.xMax, resolvedXMax));
@@ -2725,26 +2719,11 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       this.lastKnownViewport = { xMin: lo, xMax: hi };
     }
 
-    if (animated) {
-      this.postMessageBatched({
-        type: "setViewportRangeAnimated",
-        xMin: lo,
-        xMax: hi,
-      });
-    } else {
-      const hasXMin = hasOwn(viewport, "xMin");
-      const hasXMax = hasOwn(viewport, "xMax");
-      const shouldSendResolvedRange = hasXMin && hasXMax && this.hasDataBounds;
-      // Instant path supports partial updates natively. Preserve that behavior
-      // for omitted fields, but send the locally resolved/clamped range when
-      // both bounds are present and data bounds are known so getViewport() and
-      // the renderer agree.
-      this.postMessageBatched({
-        type: "setViewportRange",
-        xMin: shouldSendResolvedRange ? lo : viewport.xMin,
-        xMax: shouldSendResolvedRange ? hi : viewport.xMax,
-      });
-    }
+    this.postMessageBatched({
+      type: animated ? "setViewportRangeAnimated" : "setViewportRange",
+      xMin,
+      xMax,
+    });
   }
 
   /** Reset the viewport to the full data extent. */
@@ -2849,9 +2828,8 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     if (this.destroyed) return;
     this.rejectReady(new DOMException("Destroyed", "AbortError"));
     this.destroyed = true;
-    this.overlayVersion++;
-    this.overlayResolutionAbortController?.abort();
-    this.overlayResolutionAbortController = null;
+    this.pendingOverlay?.controller.abort();
+    this.pendingOverlay = null;
     this.rendererErrorCallback = null;
     this.overlayErrorCallback = null;
     this.clearRendererInitializationWatchdog();

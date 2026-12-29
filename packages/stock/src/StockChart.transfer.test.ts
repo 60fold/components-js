@@ -973,6 +973,38 @@ describe("StockChart streaming validation", () => {
   );
 
   for (const renderMode of ["main", "worker"] as const) {
+    it.each([false, true])(
+      `resolves continuous ranges against the new dataset in ${renderMode} mode (animated %s)`,
+      (animated) => {
+        const harness = createEngineBackedChart({ renderMode, animated });
+        const hour = 3_600_000;
+        const state = getStockEngineState(harness.engine);
+        for (const start of [Date.UTC(2025, 0, 1), Date.UTC(2026, 0, 1)]) {
+          const data = candleBatch(Array.from({ length: 10 }, (_, i) => start + i * hour));
+          harness.chart.batch(() => {
+            harness.chart.setData({ ...data, length: data.timestamp.length });
+            harness.chart.setViewport({ xMin: start + 7 * hour, xMax: start + hour });
+            harness.chart.setViewport({ xMax: start + 5 * hour });
+          });
+          harness.flushRenderer();
+          expect(
+            animated ? state.viewportAnimation.toViewport : harness.chart.getViewport(),
+          ).toMatchObject({
+            xMin: start + hour,
+            xMax: start + 5 * hour,
+          });
+          harness.chart.setViewport({ xMin: Number.NaN }, { animated: false });
+          harness.chart.setViewport({ xMin: start + 2 * hour }, { animated: false });
+          harness.flushRenderer();
+          expect(harness.chart.getViewport()).toEqual({
+            xMin: start + 2 * hour,
+            xMax: start + 5 * hour,
+          });
+        }
+        harness.destroy();
+      },
+    );
+
     it.each([undefined, 300_000])(
       `resolves market partial updates after a rejected minimum span in ${renderMode} mode (minimum %s)`,
       (minViewportRange) => {

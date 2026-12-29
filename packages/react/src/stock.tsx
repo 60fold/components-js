@@ -122,6 +122,7 @@ export const SixtyfoldStockChart = forwardRef<StockChartHandle, SixtyfoldStockCh
         if (current.data && current.data !== appliedDataRef.current) {
           chart.setData(current.data);
           appliedDataRef.current = current.data;
+          appliedViewportRef.current = undefined;
         }
         if (current.appearance && current.appearance !== appliedAppearanceRef.current) {
           chart.updateAppearance(current.appearance);

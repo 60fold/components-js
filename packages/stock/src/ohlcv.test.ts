@@ -24,6 +24,31 @@ describe("loadOHLCVFromCSV", () => {
     expect(onProgress).toHaveBeenCalledWith(1);
   });
 
+  it("reports completion for header-only and zero-length generated data", async () => {
+    vi.stubGlobal("fetch", async () => new Response("time,open,high,low,close,volume\r\n"));
+    const progress = vi.fn();
+    expect((await loadOHLCVFromCSV("/header.csv", progress)).length).toBe(0);
+    expect(progress).toHaveBeenCalledExactlyOnceWith(1);
+    progress.mockClear();
+    expect((await generateOHLCVData(0, undefined, progress)).length).toBe(0);
+    expect(progress).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("skips blank rows and reports completion only after timestamp validation", async () => {
+    const fetchCsv = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("1,2,3,4,5,6\r\n  \r\n2,3,4,5,6,7"))
+      .mockResolvedValueOnce(new Response("bad,2,3,4,5,6"));
+    vi.stubGlobal("fetch", fetchCsv);
+    const progress = vi.fn();
+    const data = await loadOHLCVFromCSV("/two.csv", progress);
+    expect(Array.from(data.timestamp)).toEqual([1, 2]);
+    expect(progress).toHaveBeenCalledExactlyOnceWith(1);
+    progress.mockClear();
+    await expect(loadOHLCVFromCSV("/invalid.csv", progress)).rejects.toThrow("finite");
+    expect(progress).not.toHaveBeenCalled();
+  });
+
   it("rejects unsuccessful HTTP responses without reporting completion", async () => {
     vi.stubGlobal(
       "fetch",

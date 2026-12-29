@@ -216,6 +216,10 @@ describe("SixtyfoldLineChart", () => {
     );
     expect(applied).toHaveLength(3);
     expect(applied.every((call) => call.inBatch)).toBe(true);
+
+    await setProps({ data: { x: new Float64Array([0, 5]), y: new Float64Array([1, 2]) } });
+    expect(chart.callsTo("setViewport")).toHaveLength(2);
+    expect(chart.callsTo("updateAppearance")).toHaveLength(1);
   });
 
   it("batches later updates too, not just the initial install", async () => {

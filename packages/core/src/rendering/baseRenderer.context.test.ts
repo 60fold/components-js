@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { get2dContext, handleBaseMessage, WorkerState } from "./baseRenderer";
+import {
+  get2dContext,
+  handleBaseMessage,
+  replaceChartBackground,
+  updateRevealAnimation,
+  WorkerState,
+} from "./baseRenderer";
 
 function createTransferredCanvas() {
   const setTransform = vi.fn();
-  const context = { setTransform } as unknown as CanvasRenderingContext2D;
+  const context = { setTransform, clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
   const getContext = vi.fn(() => {
     if (getContext.mock.calls.length > 1) {
       throw new DOMException(
@@ -31,6 +37,19 @@ function createInitializedState() {
 }
 
 describe("primary canvas context lifetime", () => {
+  it("repaints the final reveal frame and then reuses it", () => {
+    const state = new WorkerState();
+    state.revealStartTime = 0;
+    state.revealProgress = 0.9;
+    state.cacheValid = true;
+    updateRevealAnimation(state, 10_000);
+    expect(state.revealProgress).toBe(1);
+    expect(state.cacheValid).toBe(false);
+    state.cacheValid = true;
+    updateRevealAnimation(state, 10_016);
+    expect(state.cacheValid).toBe(true);
+  });
+
   it("reuses the transferred context across repeated invalidations and resize", () => {
     const { state, context, getContext, setTransform } = createInitializedState();
 
@@ -42,6 +61,24 @@ describe("primary canvas context lifetime", () => {
     }
 
     expect(getContext).toHaveBeenCalledExactlyOnceWith("2d", { alpha: false });
+  });
+
+  it("keeps unchanged backing dimensions and rescales a reused cache on zoom", () => {
+    const { state, canvas } = createInitializedState();
+    const cache = createTransferredCanvas();
+    state.cacheCanvas = cache.canvas;
+    state.cacheCtx = cache.context;
+    const write = vi.fn(Reflect.set);
+    state.canvas = new Proxy<OffscreenCanvas>(canvas, { set: write });
+
+    handleBaseMessage(state, "resize", { width: 1330, height: 581, dpr: 1 }, 10);
+    state.ensureCache();
+    expect(cache.setTransform).toHaveBeenLastCalledWith(1, 0, 0, 1, 0, 0);
+    expect(write).not.toHaveBeenCalled();
+
+    handleBaseMessage(state, "resize", { width: 960, height: 581, dpr: 1 }, 10);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(canvas.width).toBe(960);
   });
 
   it("still discards disposable caches and finishes interrupted animations", () => {
@@ -70,6 +107,26 @@ describe("primary canvas context lifetime", () => {
     expect(state.viewportAnimation.active).toBe(false);
     expect(state.yAnimation.active).toBe(false);
     expect(state.revealProgress).toBe(1);
+  });
+
+  it("clears uncovered pixels on every display frame but preserves a reusable plot", () => {
+    const { state, context } = createInitializedState();
+    const cache = createTransferredCanvas();
+    state.createCanvas = () => cache.canvas;
+    state.updateDimensions();
+    const gradient = { type: "gradient", direction: "vertical" } as const;
+    replaceChartBackground(state, { ...gradient, colors: ["#fff", "#000"] });
+    expect(state.ensureCache()).toBe(true);
+    expect(context.clearRect).not.toHaveBeenCalled();
+    expect(cache.context.clearRect).not.toHaveBeenCalled();
+
+    replaceChartBackground(state, { ...gradient, colors: ["#fff", "#0000"] });
+    expect(state.ensureCache()).toBe(true);
+    state.saveViewport();
+    state.cacheValid = true;
+    expect(state.ensureCache()).toBe(false);
+    expect(context.clearRect).toHaveBeenCalledTimes(2);
+    expect(cache.context.clearRect).toHaveBeenCalledExactlyOnceWith(0, 0, 665, 290.5);
   });
 
   it("rebuilds a fresh plot cache without reacquiring the primary context", () => {

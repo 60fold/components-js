@@ -8,6 +8,16 @@ const buildTarget = ["chrome87", "edge88", "firefox78", "safari15"];
 
 export default defineConfig(({ mode }) => {
   const benchmarkPhasesEnabled = mode === "benchmark";
+  // Production omits benchmark source text. Give debuggers stable names instead of missing files.
+  const sourceMaps = benchmarkPhasesEnabled
+    ? {}
+    : {
+        sourcemapExcludeSources: true,
+        sourcemapPathTransform(source: string) {
+          const file = source.replace(/^(?:\.\.\/)+/u, "");
+          return `virtual:@sixtyfold/${file.startsWith("src/") ? "line/" : ""}${file}`;
+        },
+      };
 
   return {
     base: "./",
@@ -17,11 +27,7 @@ export default defineConfig(({ mode }) => {
     },
     worker: {
       format: "es",
-      rollupOptions: {
-        output: {
-          sourcemapExcludeSources: !benchmarkPhasesEnabled,
-        },
-      },
+      rollupOptions: { output: sourceMaps },
     },
     build: {
       outDir: benchmarkPhasesEnabled ? "dist-benchmark" : "dist",
@@ -44,10 +50,7 @@ export default defineConfig(({ mode }) => {
           entryFileNames: "[name].js",
           chunkFileNames: "chunks/[name]-[hash].js",
           assetFileNames: "assets/[name]-[hash][extname]",
-          // Keep source maps useful in production without embedding the
-          // benchmark-only source text that Rollup has already dead-code
-          // eliminated from the runtime chunks.
-          sourcemapExcludeSources: !benchmarkPhasesEnabled,
+          ...sourceMaps,
         },
       },
     },

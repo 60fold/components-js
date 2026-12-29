@@ -324,16 +324,33 @@ function createSimpleRangeData(count: number): {
 function getStrokeSegments(contexts: RecordingContext[], strokeStyle: string): PathCall[][] {
   const segments: PathCall[][] = [];
   let current: PathCall[] = [];
+  // A long line is stroked in pieces that restart on the previous piece's last
+  // vertex. Such pieces are one logical segment.
+  let stroked: PathCall[] | null = null;
 
   for (const call of contexts.flatMap((context) => context.pathCalls)) {
     if (call.strokeStyle !== strokeStyle) continue;
     if (call.op === "moveTo") {
-      if (current.length > 0) segments.push(current);
-      current = [call];
+      const previous = stroked?.at(-1);
+      if (
+        stroked &&
+        previous &&
+        current.length === 0 &&
+        previous.x === call.x &&
+        previous.y === call.y
+      ) {
+        current = stroked;
+        segments.pop();
+      } else {
+        if (current.length > 0) segments.push(current);
+        current = [call];
+      }
+      stroked = null;
     } else if (call.op === "lineTo" && current.length > 0) {
       current.push(call);
     } else if (call.op === "stroke" && current.length > 0) {
       segments.push(current);
+      stroked = current;
       current = [];
     }
   }
@@ -402,6 +419,12 @@ describe("lineRenderer legend visibility", () => {
 
     messages.length = 0;
     engine.handleMessage("initRingBuffer", { maxPoints: 4, seriesCount: 1 });
+    expect(messages.find((message) => message.type === "viewportSync")).toEqual({
+      type: "viewportSync",
+      viewport: { xMin: 0, xMax: 1 },
+      dataBounds: { xMin: 0, xMax: 1 },
+    });
+    messages.length = 0;
     engine.handleMessage("addDataPoints", {
       timestamps: new Float64Array([100, 200]),
       valuesBySeries: [new Float64Array([5, 6])],
@@ -1108,6 +1131,58 @@ describe("updateSeriesAppearance deep merge", () => {
   });
 });
 
+describe("lineRenderer dense line strokes", () => {
+  function strokeLine(pointCount: number, lineColor: string) {
+    const { engine, contexts } = createHarness({
+      animated: false,
+      legend: { visible: false },
+      rangeSelector: { visible: false },
+      seriesOptions: [{ type: "line", color: lineColor, width: 1.5 }],
+    });
+    const x = Float64Array.from({ length: pointCount }, (_, index) => index);
+    const y = Float64Array.from({ length: pointCount }, (_, index) => Math.sin(index / 5) * 10);
+    engine.handleMessage("setData", { x, series: [y] });
+    const calls = contexts
+      .flatMap((context) => context.pathCalls)
+      .filter((call) => call.strokeStyle === lineColor);
+    return { calls, segments: getStrokeSegments(contexts, lineColor) };
+  }
+
+  it("strokes a long opaque line in pieces that share their end vertices", () => {
+    const { calls, segments } = strokeLine(600, "#3366ff");
+
+    const pieces: PathCall[][] = [];
+    let piece: PathCall[] = [];
+    for (const call of calls) {
+      if (call.op === "moveTo") piece = [call];
+      else if (call.op === "lineTo") piece.push(call);
+      else if (call.op === "stroke" && piece.length > 1) pieces.push(piece);
+    }
+    expect(pieces.length).toBeGreaterThan(1);
+    for (let index = 0; index < pieces.length; index++) {
+      expect(pieces[index].length).toBeLessThanOrEqual(65);
+      if (index === 0) continue;
+      const previousEnd = pieces[index - 1].at(-1)!;
+      expect(pieces[index][0]).toMatchObject({ x: previousEnd.x, y: previousEnd.y });
+    }
+    // Joined at the shared vertices, the pieces are the one original polyline.
+    expect(segments).toHaveLength(1);
+    expect(segments[0]).toHaveLength(600);
+  });
+
+  it("keeps translucent and short lines in a single stroke", () => {
+    for (const { pointCount, lineColor } of [
+      { pointCount: 600, lineColor: "rgba(51, 102, 255, 0.5)" },
+      { pointCount: 200, lineColor: "#3366ff" },
+    ]) {
+      const { calls } = strokeLine(pointCount, lineColor);
+      expect(calls.filter((call) => call.op === "stroke")).toHaveLength(1);
+      expect(calls.filter((call) => call.op === "moveTo")).toHaveLength(1);
+      expect(calls.filter((call) => call.op === "lineTo")).toHaveLength(pointCount - 1);
+    }
+  });
+});
+
 describe("lineRenderer hierarchical presentation LOD", () => {
   const color = "#2468ac";
 
@@ -1457,6 +1532,46 @@ describe("lineRenderer hierarchical presentation LOD", () => {
     expect(reads.count).toBeLessThan(x.length / 10);
   });
 
+  it("searches column boundaries once for every series sharing X", () => {
+    const countXReadsPerRedraw = (seriesCount: number): number => {
+      const { engine } = createPresentationHarness(
+        {
+          animated: false,
+          rangeSelector: { visible: false },
+          seriesOptions: Array.from({ length: seriesCount }, () => ({
+            type: "line",
+            color,
+            width: 1,
+          })),
+        },
+        420,
+      );
+      const { x, y } = createDenseIrregularData(20_000);
+      const reads = { count: 0 };
+      const countedX = new Proxy(x, {
+        get(target, property) {
+          if (typeof property === "string" && /^\d+$/.test(property)) reads.count++;
+          return Reflect.get(target, property, target);
+        },
+      });
+      engine.handleMessage("setData", {
+        x: countedX,
+        series: Array.from({ length: seriesCount }, () => y.slice()),
+      });
+      reads.count = 0;
+      engine.handleMessage("invalidateCache", {});
+      return reads.count;
+    };
+
+    const oneSeriesReads = countXReadsPerRedraw(1);
+    const eightSeriesReads = countXReadsPerRedraw(8);
+
+    expect(oneSeriesReads).toBeGreaterThan(1_000);
+    // A further series reads only its own raw column edges, which costs well
+    // under half of the first series' boundary search plus edges.
+    expect((eightSeriesReads - oneSeriesReads) / 7).toBeLessThan(oneSeriesReads / 2);
+  });
+
   it("matches direct raw gap compaction without bridging the gap", () => {
     const { engine, messages, contexts } = createPresentationHarness(
       {
@@ -1547,6 +1662,32 @@ describe("lineRenderer hierarchical presentation LOD", () => {
     expect(stats?.presentationVertices as number).toBeLessThanOrEqual(
       (stats?.presentationColumns as number) * 16,
     );
+  });
+
+  it("builds coarser hierarchy levels from the level below instead of rescanning samples", () => {
+    const { engine } = createPresentationHarness(
+      {
+        animated: false,
+        rangeSelector: { visible: false },
+        seriesOptions: [{ type: "line", color, width: 1 }],
+      },
+      420,
+    );
+    const { x, y } = createDenseIrregularData(40_000);
+    const reads = { count: 0 };
+    const countedY = new Proxy(y, {
+      get(target, property) {
+        if (typeof property === "string" && /^\d+$/.test(property)) reads.count++;
+        return Reflect.get(target, property, target);
+      },
+    });
+
+    engine.handleMessage("setData", { x, series: [countedY] });
+
+    // Bounds, the coarsest level, and the finest summary level each scan the
+    // samples once. The four levels between them fold the level below.
+    expect(reads.count).toBeGreaterThan(x.length * 2);
+    expect(reads.count).toBeLessThan(x.length * 5);
   });
 
   it("collapses singleton-only fragmentation instead of fabricating lines", () => {
@@ -2980,6 +3121,38 @@ describe("lineRenderer staged LOD", () => {
 });
 
 describe("lineRenderer LOD extrema", () => {
+  it.each(["line", "range", "stream"])(
+    "excludes offscreen spikes in partial %s buckets from autoscale",
+    (type) => {
+      const { engine } = createHarness({
+        animated: false,
+        minViewportRange: 1,
+        rangeSelector: { visible: false },
+        seriesOptions: [{ type: type === "range" ? "range" : "line" }],
+      });
+      const x = Float64Array.from({ length: 4096 }, (_, i) => i);
+      const low = new Float64Array(x.length).fill(1);
+      const high = type === "range" ? new Float64Array(x.length).fill(2) : low;
+      low[100] = -1000;
+      low[103] = -10;
+      high[2100] = 20;
+      high[2103] = 2000;
+      if (type === "stream") {
+        engine.handleMessage("initRingBuffer", { maxPoints: x.length, seriesCount: 1 });
+        engine.handleMessage("addDataPoints", { timestamps: x, valuesBySeries: [low] });
+        engine.handleMessage("addDataPoints", {
+          timestamps: new Float64Array([4096]),
+          valuesBySeries: [new Float64Array([1])],
+        });
+      } else {
+        engine.handleMessage("setData", { x, series: [type === "range" ? { low, high } : low] });
+      }
+
+      engine.handleMessage("setViewportRange", { xMin: 103, xMax: 2100 });
+      expect(getLineEngineState(engine).viewport).toMatchObject({ yMin: -10, yMax: 20 });
+    },
+  );
+
   it("keeps an isolated negative anomaly in a coarse step-series bucket", () => {
     const color = "#123456";
     const { engine, contexts, messages } = createHarness(

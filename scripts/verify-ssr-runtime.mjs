@@ -121,6 +121,8 @@ for (const [name, canvas] of [
     : undefined;
   const png = canvas.toBuffer("image/png");
   validatePng(name, png);
+  const animated = name === "line" ? renderLine(true) : renderStock(true);
+  assert.ok(png.equals(animated.toBuffer("image/png")), `${name} SSR must return the final frame`);
   const file = path.join(outputDirectory, `${name}.png`);
   await writeFile(file, png);
   results.push({
@@ -188,7 +190,7 @@ function readArgument(name) {
   return value;
 }
 
-function renderLine() {
+function renderLine(animated = false) {
   const length = 1_440;
   const x = new Float64Array(length);
   const requests = new Float64Array(length);
@@ -217,7 +219,7 @@ function renderLine() {
       seriesCount: 3,
     },
     {
-      animated: false,
+      animated,
       padding: { top: 8, right: 64, bottom: 22, left: 66 },
       chartBackground: {
         type: "gradient",
@@ -296,7 +298,7 @@ function renderLine() {
   return canvas;
 }
 
-function renderStock() {
+function renderStock(animated = false) {
   const length = 360;
   const timestamp = new Float64Array(length);
   const open = new Float64Array(length);
@@ -327,7 +329,7 @@ function renderStock() {
     canvas,
     { timestamp, open, high, low, close, volume, length },
     {
-      animated: false,
+      animated,
       padding: { top: 8, right: 74, bottom: 22, left: 58 },
       chartBackground: {
         type: "gradient",

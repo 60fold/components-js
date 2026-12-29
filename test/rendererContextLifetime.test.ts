@@ -80,6 +80,123 @@ describe("renderer primary context lifetime", () => {
   });
 
   it.each(cases)(
+    "$name sleeps while waiting for data and after a static paint",
+    ({ create, data }) => {
+      const postMessage = vi.fn();
+      const { engine } = create({ postMessage }, (w, h) => createCanvasRecorder(w, h).canvas);
+      engine.handleMessage("init", {
+        canvas: createCanvasRecorder(800, 600).canvas,
+        dpr: 1,
+        config: { animated: false },
+      });
+      engine.handleMessage("resize", { width: 800, height: 600, dpr: 1 });
+      vi.advanceTimersByTime(100);
+      expect(vi.getTimerCount()).toBe(0);
+      engine.handleMessage("setData", data);
+      vi.advanceTimersByTime(200);
+      expect(vi.getTimerCount()).toBe(0);
+      postMessage.mockClear();
+      engine.handleMessage("setStatsConfig", { enabled: true });
+      vi.advanceTimersByTime(100);
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "stats" }));
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(3000);
+      engine.handleMessage("setStatsConfig", { enabled: true });
+      expect(vi.getTimerCount()).toBe(0);
+      engine.handleMessage("stop", {});
+    },
+  );
+
+  it.each(["completed", "interrupted"])(
+    "reports when the Line reveal is %s before going idle",
+    (end) => {
+      const progress: number[] = [];
+      const { engine } = cases[0].create(
+        {
+          postMessage: (message) => {
+            if (message.type === "stats") progress.push(message.revealProgress as number);
+          },
+        },
+        (w, h) => createCanvasRecorder(w, h).canvas,
+      );
+      engine.handleMessage("init", {
+        canvas: createCanvasRecorder(800, 600).canvas,
+        dpr: 1,
+        config: { animated: true },
+      });
+      engine.handleMessage("setStatsConfig", { enabled: true, intervalMs: 10_000 });
+      engine.handleMessage("setData", cases[0].data);
+      vi.advanceTimersByTime(100);
+      expect(progress.at(-1)).toBeLessThan(1);
+      if (end === "interrupted") engine.handleMessage("invalidateCache", {});
+      vi.advanceTimersByTime(1000);
+      expect(progress.at(-1)).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+      engine.handleMessage("stop", {});
+    },
+  );
+
+  it.each(cases)(
+    "$name refreshes a stationary tooltip after replacing data or its callback",
+    ({ create, data }) => {
+      const postMessage = vi.fn();
+      const { engine, state } = create(
+        { postMessage },
+        (w, h) => createCanvasRecorder(w, h).canvas,
+      );
+      engine.handleMessage("init", {
+        canvas: createCanvasRecorder(800, 600).canvas,
+        dpr: 1,
+        config: { animated: false, tooltip: { hasCallback: true } },
+      });
+      engine.handleMessage("resize", { width: 800, height: 600, dpr: 1 });
+      engine.handleMessage("setData", data);
+      vi.advanceTimersByTime(200);
+      engine.handleMessage("mousemove", { x: 400, y: 200 });
+      vi.advanceTimersByTime(32);
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "tooltipData" }));
+
+      for (const [type, message] of [
+        ["setData", data],
+        ["updateAppearance", { patch: { tooltip: { hasCallback: true } } }],
+      ] as const) {
+        engine.handleMessage("tooltipContent", { content: { title: "old" } });
+        postMessage.mockClear();
+        engine.handleMessage(type, message);
+        vi.advanceTimersByTime(200);
+        expect(state.tooltipCustomContent).toBeNull();
+        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "tooltipData" }));
+      }
+
+      postMessage.mockClear();
+      engine.handleMessage("initRingBuffer", { maxPoints: 64, seriesCount: 1, maxCandles: 64 });
+      expect(state.cacheValid).toBe(false);
+      expect(state.rangePreviewValid).toBe(false);
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "viewportSync", viewport: { xMin: 0, xMax: 1 } }),
+      );
+      engine.handleMessage("stop", {});
+    },
+  );
+
+  it.each(cases)("$name maintains one animation loop across resizes", ({ create, data }) => {
+    const { engine } = create({ postMessage() {} }, (w, h) => createCanvasRecorder(w, h).canvas);
+    engine.handleMessage("init", {
+      canvas: createCanvasRecorder(800, 600).canvas,
+      dpr: 1,
+      config: { animated: true },
+    });
+    engine.handleMessage("setData", data);
+    vi.advanceTimersByTime(120);
+    for (const width of [840, 880, 910]) {
+      engine.handleMessage("resize", { width, height: 600, dpr: 1 });
+    }
+    expect(vi.getTimerCount()).toBe(1);
+    engine.handleMessage("stop", {});
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(cases)(
     "$name redraws after repeated invalidation without reacquiring its context",
     ({ create, data }) => {
       const primary = createCanvasRecorder(800, 600, true);

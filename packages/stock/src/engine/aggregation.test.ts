@@ -66,6 +66,14 @@ describe("stock aggregation definitions", () => {
 });
 
 describe("aggregateLevel", () => {
+  it("ignores non-finite volumes without discarding the other trades in each bucket", () => {
+    const source = level([0, minute / 2, minute, minute * 1.5, minute * 2, minute * 2.5], {
+      volume: [Infinity, 4, -Infinity, 5, 6, Infinity],
+    });
+    const result = aggregateLevel(source, { name: "1m", interval: minute }, access(), false);
+    expect(Array.from(result.volume)).toEqual([4, 5, 6]);
+  });
+
   it("preserves OHLCV semantics and source end timestamps", () => {
     const source = level([0, minute / 2, minute, minute * 1.5], {
       open: [10, Number.NaN, 12, 13],

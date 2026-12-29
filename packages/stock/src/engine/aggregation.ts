@@ -144,10 +144,11 @@ export function aggregateLevel(
   let bucketHigh = access.getHigh(source, startIndex);
   let bucketLow = access.getLow(source, startIndex);
   let bucketClose = access.getClose(source, startIndex);
-  let bucketVolume = access.getVolume(source, startIndex) || 0;
+  const firstVolume = access.getVolume(source, startIndex);
+  let bucketVolume = Number.isFinite(firstVolume) ? firstVolume : 0;
   let bucketEndTimestamp = access.getTimestamp(source, startIndex);
-  let bucketMarketStart = access.getX(source, startIndex);
-  let bucketMarketEnd = bucketMarketStart;
+  let firstIndex = startIndex;
+  let lastIndex = startIndex;
   let hasValidData = true;
 
   const writeBucket = (): void => {
@@ -162,37 +163,36 @@ export function aggregateLevel(
     volume[outputIndex] = bucketVolume;
     sourceEndTimestamp[outputIndex] = bucketEndTimestamp;
     if (marketX) {
-      marketX[outputIndex] = (bucketMarketStart + bucketMarketEnd) / 2;
+      marketX[outputIndex] = (access.getX(source, firstIndex) + access.getX(source, lastIndex)) / 2;
     }
     outputIndex++;
   };
 
   for (let index = startIndex + 1; index < source.length; index++) {
-    const currentTimestamp = access.getTimestamp(source, index);
+    const physical = access.arrayIndex(source, index);
+    const currentTimestamp = source.timestamp[physical];
     if (!Number.isFinite(currentTimestamp)) continue;
-    const currentBucket = Math.floor(currentTimestamp / interval) * interval;
-    const currentOpen = access.getOpen(source, index);
-    const currentHigh = access.getHigh(source, index);
-    const currentLow = access.getLow(source, index);
-    const currentClose = access.getClose(source, index);
-    const currentVolume = access.getVolume(source, index);
+    const currentOpen = source.open[physical];
+    const currentHigh = source.high[physical];
+    const currentLow = source.low[physical];
+    const currentClose = source.close[physical];
+    const currentVolume = source.volume[physical];
     const isValid =
       Number.isFinite(currentOpen) &&
       Number.isFinite(currentHigh) &&
       Number.isFinite(currentLow) &&
       Number.isFinite(currentClose);
 
-    if (currentBucket !== bucketStart) {
+    if (currentTimestamp < bucketStart || currentTimestamp >= bucketStart + interval) {
       writeBucket();
-      bucketStart = currentBucket;
-      bucketMarketStart = access.getX(source, index);
-      bucketMarketEnd = bucketMarketStart;
+      bucketStart = Math.floor(currentTimestamp / interval) * interval;
+      firstIndex = lastIndex = index;
       if (isValid) {
         bucketOpen = currentOpen;
         bucketHigh = currentHigh;
         bucketLow = currentLow;
         bucketClose = currentClose;
-        bucketVolume = currentVolume || 0;
+        bucketVolume = Number.isFinite(currentVolume) ? currentVolume : 0;
         bucketEndTimestamp = currentTimestamp;
         hasValidData = true;
       } else {
@@ -211,9 +211,9 @@ export function aggregateLevel(
       if (currentHigh > bucketHigh) bucketHigh = currentHigh;
       if (currentLow < bucketLow) bucketLow = currentLow;
       bucketClose = currentClose;
-      bucketVolume += currentVolume || 0;
+      if (Number.isFinite(currentVolume)) bucketVolume += currentVolume;
       bucketEndTimestamp = currentTimestamp;
-      bucketMarketEnd = access.getX(source, index);
+      lastIndex = index;
     }
   }
 

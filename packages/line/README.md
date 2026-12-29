@@ -71,17 +71,27 @@ auto-scaling.
 
 ## Streaming
 
+Supply X values in ascending order for both static data and streams. Keep
+timestamps ordered across calls and batches. Line preserves input order and
+uses binary search to find the visible samples.
+
 After `initialize()`, call `initStreaming(seriesCount, maxPoints)` with positive
 integer dimensions. `addVector(timestamp, values)` requires a finite timestamp
 and one value per configured series. It snapshots `values`, so the caller may
 reuse the scalar array immediately.
 
 `addVectors(timestamps, valuesBySeries)` requires aligned `Float64Array` columns
-and finite timestamps. It validates the complete input before flushing queued
-scalar samples or transferring buffers; rejected input leaves those buffers
-attached and queued samples unchanged. Valid scalar and bulk calls retain their
-order, and ring-buffer wrap preserves chronological display. Use `NaN` in a Y
-column for a gap, never in the timestamp column.
+and finite timestamps. It checks the columns and timestamp finiteness before
+flushing queued samples or transferring buffers. Rejected input leaves those
+buffers attached and queued samples unchanged. Use `NaN` in a Y column for a
+gap, never in the timestamp column.
+
+After the initial build, most appends update only new buckets and the last
+partial bucket at each level of detail. The renderer periodically compacts
+expired summaries. If an append evicts samples needed to finish a bucket, the
+renderer rebuilds the hierarchy in the background. During a rebuild,
+`stats.lodReady` can be `false` while the chart uses retained summaries and
+raw samples.
 
 `initStreaming` discards queued samples from the previous stream. Resetting
 streaming or replacing data cancels a pending viewport animation for the old

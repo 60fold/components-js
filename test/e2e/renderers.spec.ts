@@ -230,6 +230,21 @@ test("View-only charts expose labelled image semantics", async ({ page }) => {
 });
 
 for (const renderMode of ["main", "worker"] as const) {
+  test(`${renderMode} applies a batched Line viewport to replacement data`, async ({ page }) => {
+    const initial = await mountLineChart(page, renderMode);
+    expect(initial.renderMode).toBe(renderMode);
+    await page.evaluate(() => {
+      const chart = globalThis.__rendererSafetyChart!;
+      chart.batch(() => {
+        const x = Float64Array.from({ length: 1_000 }, (_, i) => 50_000 + i);
+        chart.setData({ x, y: x.map(Math.sin), length: x.length });
+        chart.setViewport({ xMin: 50_100, xMax: 50_900 });
+      });
+    });
+    await expect.poll(() => currentViewport(page)).toEqual({ xMin: 50_100, xMax: 50_900 });
+    await destroyChart(page);
+  });
+
   test(`${renderMode} appearance updates clone caller-owned ImageBitmaps`, async ({ page }) => {
     const initial = await mountLineChart(page, renderMode);
     expect(initial.renderMode).toBe(renderMode);
@@ -278,7 +293,13 @@ for (const renderMode of ["main", "worker"] as const) {
       afterFirst: { width: 8, height: 8 },
       afterSecond: { width: 8, height: 8 },
     });
-    await expectCanvasCornerColor(page, [255, 0, 170]);
+    await expectCanvasPixelColor(page, 2, 2, [255, 0, 170]);
+    await page.locator("#chart").evaluate((canvas) => {
+      canvas.style.backgroundColor = "#000";
+      globalThis.__rendererSafetyChart!.updateAppearance({ chartBackground: "rgba(0,255,0,0.5)" });
+    });
+    // Half-strength green over black must have no trace of the replaced bitmap.
+    await expectCanvasPixelColor(page, 2, 2, [0, 128, 0]);
     await destroyChart(page);
   });
 
@@ -1120,23 +1141,6 @@ async function expectCanvasToContainChart(page: Page): Promise<void> {
   }).toPass({ timeout: 10_000 });
 }
 
-async function expectCanvasCornerColor(
-  page: Page,
-  expected: readonly [number, number, number],
-): Promise<void> {
-  await expect
-    .poll(async () => {
-      const screenshot = await page.locator("#chart").screenshot();
-      const image = await loadImage(screenshot);
-      const canvas = createCanvas(image.width, image.height);
-      const context = canvas.getContext("2d");
-      context.drawImage(image, 0, 0);
-      const pixel = context.getImageData(2, 2, 1, 1).data;
-      return expected.every((channel, index) => Math.abs(pixel[index] - channel) <= 3);
-    })
-    .toBe(true);
-}
-
 async function expectCanvasPixelColor(
   page: Page,
   x: number,
@@ -1227,6 +1231,7 @@ declare global {
     | {
         getRenderMode(): "main" | "worker";
         getViewport(): Viewport;
+        setData(data: { x: Float64Array; y: Float64Array; length: number }): void;
         setViewport(viewport: Partial<Viewport>, options?: { animated?: boolean }): void;
         updateAppearance(appearance: Record<string, unknown>): void;
         setOverlay(overlay: { items: Array<Record<string, unknown>> }): Promise<void>;

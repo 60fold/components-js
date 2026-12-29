@@ -144,6 +144,7 @@ export const SixtyfoldLineChart = forwardRef<LineChartHandle, SixtyfoldLineChart
         if (current.data && current.data !== appliedDataRef.current) {
           installLineData(chart, current.data, current.dataUpdateOptions);
           appliedDataRef.current = current.data;
+          appliedViewportRef.current = undefined;
         }
         if (current.appearance && current.appearance !== appliedAppearanceRef.current) {
           chart.updateAppearance(current.appearance);

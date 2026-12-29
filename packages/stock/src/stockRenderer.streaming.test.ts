@@ -221,6 +221,19 @@ describe("stock renderer streaming LOD lifecycle", () => {
   );
 
   for (const timeScale of ["continuous", "market"] as const) {
+    it("borrows a full aligned ring until the first eviction in " + timeScale + " time", () => {
+      const harness = createHarness(1100, timeScale);
+      const expected = expectedAggregations(0, 1100, timeScale === "market");
+      const levels = recordAggregations();
+      const reducer = vi.mocked(aggregation.aggregateLevel);
+      append(harness.engine, 0, 1100, true);
+      const borrowed = reducer.mock.calls[0]![0];
+      append(harness.engine, 1100);
+      expect(borrowed.timestamp[0]).toBe(START + 1100 * MINUTE);
+      vi.advanceTimersByTime(100);
+      expect(levels.slice(0, expected.length)).toEqual(expected);
+    });
+
     it.each([
       { description: "reaches capacity, then evicts a candle", firstAppend: 4, secondAppend: 1 },
       { description: "crosses its first wrap in one batch", firstAppend: 8, secondAppend: 0 },
@@ -284,6 +297,52 @@ describe("stock renderer streaming LOD lifecycle", () => {
     });
   }
 
+  it("finishes the initial renderer load when the last chunk is empty", () => {
+    const harness = createHarness();
+    harness.engine.handleMessage("addCandleBatches", {
+      batches: [candles(0, 0), candles(0, 1200), candles(1200, 0)],
+      initialTimeRange: "ALL",
+    });
+    vi.advanceTimersByTime(200);
+    expect(harness.reportError).not.toHaveBeenCalled();
+    expect(harness.stats().at(-1)).toMatchObject({ totalCandles: 1200, lodReady: true });
+    expect(harness.drawImage).toHaveBeenCalled();
+  });
+
+  it("updates only touched price blocks when evicting old highs and lows", () => {
+    const capacity = 32_771;
+    const { engine } = createHarness(capacity);
+    const seed = candles(0, capacity);
+    seed.low[0] = -500;
+    seed.high[1] = 900;
+    engine.handleMessage("addCandleBatches", { batches: [seed] });
+    vi.advanceTimersByTime(200);
+    const state = getStockEngineState(engine);
+    expect(state.dataBounds).toMatchObject({ yMin: -500, yMax: 900 });
+
+    const finite = vi.spyOn(Number, "isFinite");
+    append(engine, capacity);
+    const checks = finite.mock.calls.length;
+    finite.mockRestore();
+    expect(checks).toBeLessThan(2_000);
+    expect(state.dataBounds).toMatchObject({ yMin: 97, yMax: 900 });
+    append(engine, capacity + 1);
+    expect(state.dataBounds).toMatchObject({ yMin: 97, yMax: 142 });
+  });
+
+  it("keeps the low and high columns independent across an oversized append", () => {
+    const { engine } = createHarness(257);
+    const seed = candles(0, 800);
+    seed.low[542] = -500;
+    seed.high[542] = 900;
+    seed.low[543] = NaN;
+    seed.high[543] = -10;
+    seed.low[799] = 1000;
+    seed.high[799] = Infinity;
+    engine.handleMessage("addCandleBatches", { batches: [seed] });
+    expect(getStockEngineState(engine).dataBounds).toMatchObject({ yMin: 97, yMax: 142 });
+  });
+
   it("does not publish an interrupted streaming build after setData replaces it", () => {
     const harness = createHarness();
     const levels = recordAggregations();
@@ -299,7 +358,7 @@ describe("stock renderer streaming LOD lifecycle", () => {
     const completed = harness.stats().filter((stats) => stats.lodReady);
     expect(completed.length).toBeGreaterThan(0);
     for (const stats of completed) {
-      expect(stats.totalCandles).toBe(1200);
+      expect(stats).toMatchObject({ totalCandles: 1200, ringBuffer: false, totalReceived: 0 });
       expect(stats.dataBounds.xMin).toBe(replacement.timestamp[0]);
       expect(stats.dataBounds.xMax).toBe(replacement.timestamp[1199]);
     }

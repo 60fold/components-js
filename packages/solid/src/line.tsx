@@ -59,6 +59,7 @@ export function SixtyfoldLineChart(props: SixtyfoldLineChartProps): JSX.Element 
         if (props.data && props.data !== appliedData) {
           installLineData(chart!, props.data, props.dataUpdateOptions);
           appliedData = props.data;
+          appliedViewport = undefined;
         }
         if (props.appearance && props.appearance !== appliedAppearance) {
           chart!.updateAppearance(props.appearance);

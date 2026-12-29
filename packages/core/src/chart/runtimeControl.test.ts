@@ -333,6 +333,30 @@ describe("Runtime Control API", () => {
   });
 
   describe("initialize() lifecycle", () => {
+    it.each(["transfer", "post"])("cleans up after a synchronous %s failure", (stage) => {
+      vi.useFakeTimers();
+      try {
+        const canvas = createCanvas();
+        const { worker } = createWorkerStub();
+        const error = new DOMException("Canvas unavailable", "InvalidStateError");
+        const fail = () => {
+          throw error;
+        };
+        if (stage === "transfer") canvas.transferControlToOffscreen = fail;
+        else worker.postMessage = fail;
+        const regions = () =>
+          document.querySelectorAll("[data-sixtyfold-keyboard-announcements]").length;
+        const before = regions();
+        expect(() => new TestChart(canvas, worker, {}, 0, stage === "transfer")).toThrow(error);
+        expect(worker.terminate).toHaveBeenCalledOnce();
+        expect(regions()).toBe(before);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    });
+
     it("rejects and tears down when the renderer never becomes ready", async () => {
       vi.useFakeTimers();
       try {
@@ -667,7 +691,8 @@ describe("Runtime Control API", () => {
       const msg = messages.find((m) => m.type === "setViewportRangeAnimated");
       expect(msg).toBeDefined();
       expect(msg!.xMin).toBe(100);
-      expect(msg!.xMax).toBe(500);
+      expect(msg!.xMax).toBeUndefined();
+      expect(chart.getViewport()).toEqual({ xMin: 100, xMax: 500 });
       chart.destroy();
     });
   });
@@ -696,7 +721,7 @@ describe("Runtime Control API", () => {
       chart.destroy();
     });
 
-    it("sends clamped bounds for full instant viewport updates", () => {
+    it("predicts clamped bounds locally while forwarding the full request to the renderer", () => {
       const { chart, messages } = setup({ animated: false });
       chart.setDataBounds({ xMin: 0, xMax: 1000 });
       messages.length = 0;
@@ -705,8 +730,9 @@ describe("Runtime Control API", () => {
 
       const msg = messages.find((m) => m.type === "setViewportRange");
       expect(msg).toBeDefined();
-      expect(msg!.xMin).toBe(0);
-      expect(msg!.xMax).toBe(1000);
+      expect(msg!.xMin).toBe(-500);
+      expect(msg!.xMax).toBe(2000);
+      expect(chart.getViewport()).toEqual({ xMin: 0, xMax: 1000 });
       chart.destroy();
     });
 
@@ -740,8 +766,8 @@ describe("Runtime Control API", () => {
       const msg = messages.find((m) => m.type === "setViewportRangeAnimated");
       expect(msg).toBeDefined();
       expect(msg!.xMin).toBe(200);
-      // xMax should be resolved from lastKnownViewport, not undefined
-      expect(msg!.xMax).toBe(500);
+      expect(msg!.xMax).toBeUndefined();
+      expect(chart.getViewport()).toEqual({ xMin: 200, xMax: 500 });
       chart.destroy();
     });
 
@@ -754,8 +780,9 @@ describe("Runtime Control API", () => {
 
       const msg = messages.find((m) => m.type === "setViewportRangeAnimated");
       expect(msg).toBeDefined();
-      expect(msg!.xMin).toBe(100);
+      expect(msg!.xMin).toBeUndefined();
       expect(msg!.xMax).toBe(300);
+      expect(chart.getViewport()).toEqual({ xMin: 100, xMax: 300 });
       chart.destroy();
     });
 
@@ -2823,6 +2850,69 @@ describe("Runtime Control API", () => {
         (globalThis as any).fetch = prevFetch;
         (globalThis as any).createImageBitmap = prevCIB;
       }
+    });
+
+    it("keeps a synchronous appearance overlay when an older image finishes loading", async () => {
+      class Bitmap {}
+      vi.stubGlobal("ImageBitmap", Bitmap);
+      vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(async () => new Bitmap()),
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(new Blob())),
+      );
+      const { chart, messages } = setup();
+      const overlay = { items: [{ kind: "rect" as const, x: 0, y: 0, width: 5, height: 5 }] };
+      chart.updateAppearance({ overlay });
+      const pending = chart.setOverlay({
+        items: [
+          { kind: "image", src: "https://example.test/a.png", x: 0, y: 0, width: 5, height: 5 },
+        ],
+      });
+      chart.updateAppearance({ overlay });
+      await pending;
+      expect(chart.getOptions().overlay).toEqual(overlay);
+      expect(messages.at(-1)?.overlay).toEqual(overlay);
+      chart.destroy();
+    });
+
+    it("keeps the previous overlay on failure and retries an identical appearance patch", async () => {
+      class Bitmap {}
+      vi.stubGlobal("ImageBitmap", Bitmap);
+      vi.stubGlobal("Image", undefined);
+      vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(async () => new Bitmap()),
+      );
+      const fetchImage = vi
+        .fn(async () => new Response(new Blob()))
+        .mockRejectedValueOnce(new Error("offline"));
+      vi.stubGlobal("fetch", fetchImage);
+      const { chart, messages } = setup({ overlay: { items: [] } });
+      const onError = vi.fn();
+      chart.setOverlayErrorCallback(onError);
+      const overlay = {
+        items: [
+          {
+            kind: "image" as const,
+            src: "https://example.test/a.png",
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+          },
+        ],
+      };
+      chart.updateAppearance({ overlay });
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+      expect(chart.getOptions().overlay?.items).toEqual([]);
+      chart.updateAppearance({ overlay });
+      chart.updateAppearance({ overlay });
+      await vi.waitFor(() => expect(messages.at(-1)?.overlay.items[0].src).toBeInstanceOf(Bitmap));
+      expect(fetchImage).toHaveBeenCalledTimes(2);
+      chart.destroy();
     });
 
     it("resolves a superseded setOverlay update without installing it", async () => {

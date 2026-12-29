@@ -186,6 +186,22 @@ describe("MainThreadRenderer", () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it("stops accepting messages when the renderer reports a falsy error", async () => {
+    const handleMessage = vi.fn();
+    const onmessage = vi.fn();
+    const renderer = new MainThreadRenderer(({ reportError }) => {
+      reportError!(null);
+      return { handleMessage };
+    });
+    renderer.onmessage = onmessage;
+    await Promise.resolve();
+    renderer.postMessage({ type: "resize" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onmessage).toHaveBeenCalledOnce();
+    expect(handleMessage.mock.calls.map(([type]) => type)).toEqual(["stop"]);
+    renderer.terminate();
+  });
+
   it("reports factory failures as initialization messages", async () => {
     const error = new Error("factory failed");
     const renderer = new MainThreadRenderer(() => {

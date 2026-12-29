@@ -200,10 +200,18 @@ test("the public release workflow supports selected and resumable suite releases
     /packages=\(core line stock themes ssr react vue angular svelte solid mcp\)/u,
   );
   assert.match(publishStep, /Skipping existing/u);
+  assert.match(publishStep, /attempt <= 36/u, "allow six minutes for npm propagation");
+  assert.match(publishStep, /packument\["dist-tags"\]\?\.\[tag\] === version/u);
   assert.match(publishStep, /grep -q ["']E409["']/u);
   assert.match(publishStep, /waiting before one safe retry/u);
   assert.ok(githubReleaseStep, "release workflow contains the GitHub release step");
   assert.match(githubReleaseStep, /Skipping existing GitHub release/u);
+  for (const step of [packStep, githubReleaseStep]) {
+    assert.ok(step.includes('notes="docs/releases/${RELEASE_VERSION}.md"'));
+  }
+  assert.ok(packStep.includes('cat "${notes}" >> "${package_dir}/README.md"'));
+  assert.ok(githubReleaseStep.includes('--notes-file "${notes}"'));
+  assert.match(githubReleaseStep, /--generate-notes/u);
 });
 
 test("the dogfood release disables pnpm dependency revalidation after suite stamping", async () => {

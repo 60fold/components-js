@@ -734,7 +734,7 @@ export function generateIntegrationForVersion(
   }
   if (framework === "angular") {
     notes.push(
-      "Stats collection follows active stats output subscriptions, including programmatic subscribe/unsubscribe changes; statsIntervalMs is the minimum emission interval.",
+      "Stats collection follows active stats output subscriptions, including programmatic subscribe/unsubscribe changes. statsIntervalMs limits regular frame samples. LOD readiness and Line reveal completion can arrive sooner.",
     );
   }
   if (input.component === "stock") {
@@ -744,7 +744,7 @@ export function generateIntegrationForVersion(
     );
   } else {
     notes.push(
-      "Line streaming requires finite timestamps and one value per configured series. addVectors validates aligned Float64Array columns before flushing queued scalar samples or transferring buffers. addVector snapshots its values, so callers may reuse the input array.",
+      "Supply Line X values in ascending order, including across streaming batches. Line streaming requires finite timestamps and one value per configured series. addVectors validates aligned Float64Array columns before flushing queued scalar samples or transferring buffers. addVector snapshots its values, so callers may reuse the input array.",
     );
   }
   if (dataShape) {

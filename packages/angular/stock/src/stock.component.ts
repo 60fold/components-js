@@ -224,6 +224,7 @@ export class SixtyfoldStockChartComponent implements AfterViewInit, OnChanges, O
         if (this.data && this.data !== this.appliedData) {
           chart.setData(this.data);
           this.appliedData = this.data;
+          this.appliedViewport = undefined;
         }
         if (this.appearance && this.appearance !== this.appliedAppearance) {
           chart.updateAppearance(this.appearance);

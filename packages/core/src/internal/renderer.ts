@@ -25,6 +25,7 @@ export {
   drawSelectionRect,
   formatTooltipTitle,
   formatValue,
+  formatXLabel,
   get2dContext,
   getCachedRgba,
   handleBaseMessage,
@@ -33,6 +34,7 @@ export {
   isOpaqueColor,
   isRtlTextDirection,
   measureLabelSpace,
+  needsContinuousRendering,
   parseAxisConfig,
   parseAxisCursorUnits,
   parseCrosshairStyle,
@@ -65,9 +67,11 @@ export type {
   ResolvedTextDirection,
   TooltipContent,
   UnitOptions,
+  XAxisFormat,
 } from "../rendering/baseRenderer.js";
 
 export { createRendererScheduler } from "../rendering/rendererScheduler.js";
+export { StreamingBoundsIndex } from "../rendering/streamingBounds.js";
 export {
   deserializeRendererError,
   serializeRendererError,

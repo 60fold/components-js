@@ -56,6 +56,7 @@ export function SixtyfoldStockChart(props: SixtyfoldStockChartProps): JSX.Elemen
         if (props.data && props.data !== appliedData) {
           chart!.setData(props.data);
           appliedData = props.data;
+          appliedViewport = undefined;
         }
         if (props.appearance && props.appearance !== appliedAppearance) {
           chart!.updateAppearance(props.appearance);

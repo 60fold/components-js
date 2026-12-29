@@ -24,7 +24,7 @@ export class MainThreadRenderer implements ChartWorkerLike {
   private deliveryQueue: Array<Record<string, any>> = [];
   private deliveryScheduled = false;
   private terminated = false;
-  private failure: unknown = null;
+  private failed = false;
   private rendererReady = false;
 
   constructor(private readonly engineFactory: EngineFactory) {
@@ -35,7 +35,7 @@ export class MainThreadRenderer implements ChartWorkerLike {
 
   postMessage(message: Record<string, any>, transfer?: Transferable[]): void {
     void transfer;
-    if (this.terminated || this.failure) return;
+    if (this.terminated || this.failed) return;
     const rendererMessage = snapshotRendererImageBitmaps(message);
     if (this.engine) {
       this.enqueueDelivery(rendererMessage);
@@ -81,7 +81,7 @@ export class MainThreadRenderer implements ChartWorkerLike {
       },
     });
 
-    if (this.terminated || this.failure) {
+    if (this.terminated || this.failed) {
       try {
         engine.handleMessage("stop", {});
       } catch {
@@ -105,7 +105,7 @@ export class MainThreadRenderer implements ChartWorkerLike {
     this.deliveryScheduled = true;
     setTimeout(() => {
       this.deliveryScheduled = false;
-      if (this.terminated || this.failure || !this.engine) {
+      if (this.terminated || this.failed || !this.engine) {
         this.deliveryQueue = [];
         return;
       }
@@ -113,7 +113,7 @@ export class MainThreadRenderer implements ChartWorkerLike {
       const queued = this.deliveryQueue;
       this.deliveryQueue = [];
       for (let index = 0; index < queued.length; index++) {
-        if (this.terminated || this.failure || !this.engine) {
+        if (this.terminated || this.failed || !this.engine) {
           closeUndeliveredRendererImageBitmaps(queued.slice(index));
           return;
         }
@@ -133,8 +133,8 @@ export class MainThreadRenderer implements ChartWorkerLike {
   }
 
   private fail(error: unknown, type: "initError" | "runtimeError"): void {
-    if (this.terminated || this.failure) return;
-    this.failure = error;
+    if (this.terminated || this.failed) return;
+    this.failed = true;
     closeUndeliveredRendererImageBitmaps(this.queue);
     closeUndeliveredRendererImageBitmaps(this.deliveryQueue);
     this.queue = [];

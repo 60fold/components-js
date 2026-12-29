@@ -5,8 +5,10 @@ import type {
   CanvasLike,
   EngineCallbacks,
   RenderContext2D,
+  XAxisFormat,
 } from "@sixtyfold/core/internal/renderer";
 import {
+  StreamingBoundsIndex,
   WorkerState,
   drawGrid,
   drawAxes,
@@ -23,9 +25,11 @@ import {
   setViewportRangeAnimated,
   setYViewport,
   hasActiveGridAnimations,
+  needsContinuousRendering,
   getCachedRgba,
   formatValue,
   formatTooltipTitle,
+  formatXLabel,
   drawCrosshairLines,
   parseCrosshairStyle,
   applyPadding,
@@ -66,7 +70,6 @@ import {
   applyYDomain,
   formatPrice,
   formatVolume,
-  formatTimeLabel,
   normalizeBounds,
   followViewportX,
   resolveMinViewportRange,
@@ -236,6 +239,7 @@ export function createStockChartEngine(
 
   // Ring buffer state for streaming
   let ringBufferMode = false;
+  let streamingBounds: StreamingBoundsIndex | null = null;
   let ringBufferMaxCandles = 1_000_000;
   let writeIndex = 0;
   let bufferFull = false;
@@ -304,6 +308,7 @@ export function createStockChartEngine(
     cancelLODWork();
     deferInitialRenderUntilLODReady = false;
     ringBufferMode = false;
+    streamingBounds = null;
     state.dataLoadStartTime = 0;
     state.viewportAnimation.active = false;
     state.yAnimation.active = false;
@@ -584,10 +589,9 @@ export function createStockChartEngine(
       : { xMin: state.dataBounds.xMin, xMax: state.dataBounds.xMax };
   }
 
-  function formatMarketAxisLabel(x: number): string {
-    const actual = marketXToTimestamp(x);
-    const timeViewport = currentTimeViewport();
-    return formatTimeLabel(actual, timeViewport.xMax - timeViewport.xMin);
+  let marketTimeRange = 0;
+  function formatMarketAxisLabel(x: number, _xRange: number, format: XAxisFormat): string {
+    return formatXLabel(marketXToTimestamp(x), marketTimeRange, format);
   }
 
   function createRawLevel(): AggregatedLevel {
@@ -723,8 +727,10 @@ export function createStockChartEngine(
     state.yAnimation.active = false;
     pendingViewportRequestId = undefined;
     ringBufferMode = false;
+    streamingBounds = null;
     writeIndex = 0;
     bufferFull = false;
+    totalCandlesReceived = 0;
     previousDataLength = 0;
     state.dataLoadStartTime = performance.now();
     state.isFirstRender = true;
@@ -774,12 +780,14 @@ export function createStockChartEngine(
 
     emitViewportSync();
 
-    startRevealAnimation(state, performance.now());
+    if (ssr) state.revealProgress = 1;
+    else startRevealAnimation(state, performance.now());
 
     buildLODLevels();
   }
 
   function initRingBuffer(maxCandles: number) {
+    const replacingData = dataLength > 0;
     stopped = false;
     cancelLODWork();
     state.viewportAnimation.active = false;
@@ -803,6 +811,7 @@ export function createStockChartEngine(
     dataLow = new Float64Array(maxCandles);
     dataClose = new Float64Array(maxCandles);
     dataVolume = new Float64Array(maxCandles);
+    streamingBounds = new StreamingBoundsIndex({ low: dataLow, high: dataHigh }, maxCandles);
     dataMarketX = timeScale === "market" ? new Float64Array(maxCandles) : null;
     marketDayStarts = [];
     marketDayStartsDirty = false;
@@ -825,6 +834,10 @@ export function createStockChartEngine(
 
     resetToRawLODLevel();
     lodBuildComplete = false;
+    state.cacheValid = false;
+    state.rangePreviewValid = false;
+    resetTooltipRatchet(state);
+    if (replacingData) emitViewportSync();
   }
 
   function addCandles(
@@ -837,7 +850,7 @@ export function createStockChartEngine(
     deferLODRebuild = false,
     deferViewportSync = false,
   ) {
-    if (!dataTimestamp || !ringBufferMode) return;
+    if (!dataTimestamp || !streamingBounds) return;
 
     const count = timestamps.length;
     if (count === 0) {
@@ -890,6 +903,7 @@ export function createStockChartEngine(
       dataLow![writeIndex] = lows[i];
       dataClose![writeIndex] = closes[i];
       dataVolume![writeIndex] = volumes[i];
+      streamingBounds.markDirty(writeIndex);
       appendIndicatorValues(writeIndex, overwritten);
 
       const latestPhysicalIndex = writeIndex;
@@ -924,22 +938,12 @@ export function createStockChartEngine(
   }
 
   function recalculateBounds(emitSync = true) {
-    if (!dataTimestamp || dataLength === 0) return;
+    if (!dataTimestamp || !streamingBounds || dataLength === 0) return;
 
     const previousBounds = state.dataBounds;
     const previousViewport = state.viewport;
 
-    let yMin = Infinity;
-    let yMax = -Infinity;
-    for (let i = 0; i < dataLength; i++) {
-      const idx = rawLogicalToPhysicalIndex(i);
-      const lo = dataLow![idx];
-      const hi = dataHigh![idx];
-      // Skip non-finite values (matches setData); an unguarded ±Infinity from a
-      // single bad streamed candle would otherwise wipe out the whole price scale.
-      if (Number.isFinite(lo) && lo < yMin) yMin = lo;
-      if (Number.isFinite(hi) && hi > yMax) yMax = hi;
-    }
+    streamingBounds.flush(dataLength);
 
     // Shared normalization (NaN fallback + degenerate-span expansion).
     const bounds = normalizeBounds(
@@ -947,8 +951,8 @@ export function createStockChartEngine(
       timeScale === "market"
         ? getRawMarketX(dataLength - 1)
         : dataTimestamp[rawLogicalToPhysicalIndex(dataLength - 1)],
-      yMin,
-      yMax,
+      streamingBounds.min,
+      streamingBounds.max,
       minRange,
     );
     state.dataBounds = bounds;
@@ -993,19 +997,18 @@ export function createStockChartEngine(
     // Build into a private hierarchy. The active hierarchy remains renderable
     // until the replacement is complete, so a streaming append never falls
     // back through raw/intermediate levels while the async rebuild advances.
-    // Freeze the source length and indexing, not the live ring's write index.
-    // A growing prefix can stay borrowed until its first eviction; a full ring
-    // needs a logical-order snapshot immediately. Synchronous SSR can read the
-    // live ring directly. None of these sources enters the active LODs.
+    // Only rotated rings need an immediate copy. Borrow a contiguous prefix
+    // until the first eviction, including when it exactly fills the ring.
     const source: AggregatedLevel = {
       ...createRawLevel(),
       rawSource: ssr,
       ...(dataMarketX ? { marketX: dataMarketX } : {}),
     };
+    const snapshot = !ssr && ringBufferMode && bufferFull && writeIndex !== 0;
     const build: LODBuild = {
       generation,
-      source: !ssr && ringBufferMode && bufferFull ? copyLODSource(source, writeIndex) : source,
-      borrowedPrefix: !ssr && ringBufferMode && !bufferFull,
+      source: snapshot ? copyLODSource(source, writeIndex) : source,
+      borrowedPrefix: !ssr && ringBufferMode && !snapshot,
       levels: [],
     };
     activeLODBuild = build;
@@ -1038,7 +1041,7 @@ export function createStockChartEngine(
       stats.nextEmitAt = 0;
       state.cacheValid = false; // Force re-render with all LODs available
       state.rangePreviewValid = false; // Re-render preview with final LOD levels
-      scheduleRender();
+      if (!ssr) scheduleRender();
       if (lodRebuildRequested) scheduleLODRebuild();
       return;
     }
@@ -1047,7 +1050,7 @@ export function createStockChartEngine(
     build.levels.push(aggregateLevel(source, level, levelAccess, timeScale === "market"));
 
     // Build next level
-    if (sync) {
+    if (sync || levelIdx + 1 === STOCK_AGGREGATION_LEVELS.length) {
       buildAggregatedLevel(levelIdx + 1, true, build);
     } else {
       lodBuildTimer = rendererScheduler.scheduleTask(() => {
@@ -1178,19 +1181,6 @@ export function createStockChartEngine(
     return { min, max };
   }
 
-  function needsContinuousRendering(): boolean {
-    if (state.dataLoadStartTime > 0 && performance.now() - state.dataLoadStartTime < 2000) {
-      return true;
-    }
-
-    return (
-      state.viewportAnimation.active ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state) ||
-      state.revealProgress < 1
-    );
-  }
-
   // Schedule a single render frame (wakes up idle loop)
   function scheduleRender() {
     if (stopped) {
@@ -1214,29 +1204,12 @@ export function createStockChartEngine(
     }
     if (!state.ctx || !state.canvas) return;
 
-    if (deferInitialRenderUntilLODReady && !lodBuildComplete) {
-      if (ssr) {
-        state.rafId = null;
-        return;
-      }
-      state.rafId = rendererScheduler.scheduleFrame(render);
+    // Data installation and LOD publication schedule a frame when ready.
+    if (!lodLevels.length || (deferInitialRenderUntilLODReady && !lodBuildComplete)) {
+      state.rafId = null;
       return;
     }
     deferInitialRenderUntilLODReady = false;
-
-    // Don't render until LOD levels are built
-    if (lodLevels.length === 0) {
-      if (ssr) {
-        state.rafId = null;
-        return;
-      }
-      if (stopped) {
-        state.rafId = null;
-        return;
-      }
-      state.rafId = rendererScheduler.scheduleFrame(render);
-      return;
-    }
 
     const frameStartTime = performance.now();
     updateFPS(state, timestamp);
@@ -1262,21 +1235,14 @@ export function createStockChartEngine(
       emitViewportSync(viewportRequestId);
     }
 
-    // Invalidate cache during animations (including grid fade animations)
-    if (
-      state.viewportAnimation.active ||
-      state.revealProgress < 1 ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state)
-    ) {
-      state.cacheValid = false;
-    }
+    if (hasActiveGridAnimations(state)) state.cacheValid = false;
 
     // Select LOD level
     const lodIdx = selectLODLevel();
     const { startIdx, endIdx, level } = getVisibleCandles(lodIdx);
     const visibleCount = endIdx - startIdx + 1;
 
+    if (currentLODIndex !== lodIdx) resetTooltipRatchet(state);
     currentLODIndex = lodIdx;
     currentAggregation = level.name;
 
@@ -1286,9 +1252,11 @@ export function createStockChartEngine(
       setYViewport(state, nextY.min, nextY.max, timestamp);
     }
 
-    state.ensureCache();
-
-    if (state.viewportChanged() || !state.cacheValid) {
+    if (state.ensureCache()) {
+      if (timeScale === "market") {
+        marketTimeRange =
+          marketXToTimestamp(state.viewport.xMax) - marketXToTimestamp(state.viewport.xMin);
+      }
       drawBackground(state.cacheCtx!, state.chartBackground, 0, 0, state.width, state.height);
 
       drawLabels(state.cacheCtx!, state);
@@ -1365,8 +1333,7 @@ export function createStockChartEngine(
       return;
     }
 
-    // Continue loop only if animations are active
-    if (needsContinuousRendering()) {
+    if (needsContinuousRendering(state)) {
       state.rafId = rendererScheduler.scheduleFrame(render);
     } else {
       state.rafId = null;
@@ -2677,21 +2644,19 @@ export function createStockChartEngine(
 
       case "addCandleBatches": {
         let lastTimestamp = dataLength > 0 ? getRawTimestamp(dataLength - 1) : null;
+        let lastNonempty = -1;
         // A malformed later chunk must not partially install earlier chunks.
-        for (const batch of data.batches) {
+        for (const [index, batch] of data.batches.entries()) {
           lastTimestamp = validateCandleAppend(
             batch.timestamp,
             [batch.open, batch.high, batch.low, batch.close, batch.volume],
             lastTimestamp,
           );
+          if (batch.timestamp.length > 0) lastNonempty = index;
         }
-        if (
-          dataLength === 0 &&
-          data.batches.some((batch: Record<string, any>) => batch.timestamp.length > 0)
-        ) {
-          deferInitialRenderUntilLODReady = true;
-        }
-        for (let index = 0; index < data.batches.length; index++) {
+        if (lastNonempty < 0) break;
+        if (dataLength === 0) deferInitialRenderUntilLODReady = true;
+        for (let index = 0; index <= lastNonempty; index++) {
           const batch = data.batches[index];
           addCandles(
             batch.timestamp,
@@ -2700,7 +2665,7 @@ export function createStockChartEngine(
             batch.low,
             batch.close,
             batch.volume,
-            index < data.batches.length - 1,
+            index < lastNonempty,
             true,
           );
         }
@@ -2716,7 +2681,7 @@ export function createStockChartEngine(
       }
 
       case "setStatsConfig":
-        applyStatsConfigFromMessage(stats, data);
+        if (applyStatsConfigFromMessage(stats, data) && !ssr && dataLength > 0) scheduleRender();
         break;
 
       case "tooltipContent": {

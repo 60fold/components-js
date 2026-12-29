@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "sourceHash": "dac0d5aa9029001b8fa88367bbbd73246cb67390135d9c54ceabf9385812dcb9",
+  "sourceHash": "49d2fdb557e8d2337d7f10c0a5d357711ac25113e7ceb5acbf589aef39a8c584",
   "packages": [
     {
       "name": "@sixtyfold/angular",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Angular adapters for Sixtyfold line and stock charts.",
       "entryPoints": [
         {
@@ -392,7 +392,7 @@
     },
     {
       "name": "@sixtyfold/core",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Shared Canvas2D chart runtime, data types, and interaction primitives for Sixtyfold Charts.",
       "entryPoints": [
         {
@@ -6489,7 +6489,7 @@
     },
     {
       "name": "@sixtyfold/line",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "High-performance Canvas2D line and multi-series charts for very large datasets.",
       "entryPoints": [
         {
@@ -7729,7 +7729,7 @@
                   "name": "intervalMs",
                   "kind": "property",
                   "optional": true,
-                  "description": "Minimum interval between stats updates in milliseconds (default: 250)",
+                  "description": "Minimum interval between frame samples in milliseconds (default: 250). LOD readiness and reveal completion may be reported sooner. Idle charts do not redraw for sampling.",
                   "signature": "intervalMs: number"
                 }
               ]
@@ -8224,7 +8224,7 @@
     },
     {
       "name": "@sixtyfold/react",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "React adapters for Sixtyfold line and stock charts.",
       "entryPoints": [
         {
@@ -12317,7 +12317,7 @@
     },
     {
       "name": "@sixtyfold/solid",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "SolidJS adapters for Sixtyfold line and stock charts.",
       "entryPoints": [
         {
@@ -12532,7 +12532,7 @@
     },
     {
       "name": "@sixtyfold/ssr",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Server-side Canvas2D rendering for Sixtyfold line and stock charts.",
       "entryPoints": [
         {
@@ -12562,7 +12562,7 @@
                   "name": "animated",
                   "kind": "property",
                   "optional": true,
-                  "description": "Initial reveal setting (default: false). Leave disabled for complete static output because an SSR render does not advance animation frames.",
+                  "description": "Accepted for browser option compatibility. SSR always renders the complete frame.",
                   "signature": "animated: boolean"
                 },
                 {
@@ -12690,7 +12690,7 @@
                   "name": "animated",
                   "kind": "property",
                   "optional": true,
-                  "description": "Initial reveal setting (default: false). Leave disabled for complete static output because an SSR render does not advance animation frames.",
+                  "description": "Accepted for browser option compatibility. SSR always renders the complete frame.",
                   "signature": "animated: boolean"
                 },
                 {
@@ -12860,7 +12860,7 @@
                   "name": "animated",
                   "kind": "property",
                   "optional": true,
-                  "description": "Initial reveal setting (default: false). Leave disabled for complete static output because an SSR render does not advance animation frames.",
+                  "description": "Accepted for browser option compatibility. SSR always renders the complete frame.",
                   "signature": "animated: boolean"
                 },
                 {
@@ -13081,7 +13081,7 @@
     },
     {
       "name": "@sixtyfold/stock",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "High-performance Canvas2D OHLCV, candlestick, and market analytics charts.",
       "entryPoints": [
         {
@@ -14499,7 +14499,7 @@
                   "name": "intervalMs",
                   "kind": "property",
                   "optional": true,
-                  "description": "Minimum interval between stats updates in milliseconds (default: 250)",
+                  "description": "Minimum interval between frame samples in milliseconds (default: 250). LOD readiness may be reported sooner. Idle charts do not redraw for sampling.",
                   "signature": "intervalMs: number"
                 }
               ]
@@ -16237,7 +16237,7 @@
     },
     {
       "name": "@sixtyfold/svelte",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Svelte adapters for Sixtyfold line and stock charts.",
       "entryPoints": [
         {
@@ -16268,7 +16268,7 @@
     },
     {
       "name": "@sixtyfold/themes",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Immutable chart appearance presets for Sixtyfold Charts.",
       "entryPoints": [
         {
@@ -16402,7 +16402,7 @@
     },
     {
       "name": "@sixtyfold/vue",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Vue adapters for Sixtyfold line and stock charts.",
       "entryPoints": [
         {

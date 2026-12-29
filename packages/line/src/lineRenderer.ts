@@ -7,8 +7,8 @@ import type {
   RenderContext2D,
 } from "@sixtyfold/core/internal/renderer";
 import type { LineSeriesData } from "@sixtyfold/core/data/seriesTypes";
-import { StreamingBoundsIndex } from "./engine/streamingBounds.js";
 import {
+  StreamingBoundsIndex,
   WorkerState,
   drawGrid,
   drawAxes,
@@ -24,6 +24,7 @@ import {
   startRevealAnimation,
   setYViewport,
   hasActiveGridAnimations,
+  needsContinuousRendering,
   getCachedRgba,
   isOpaqueColor,
   formatValue,
@@ -204,6 +205,12 @@ export function createLineChartEngine(
   const RANGE_RENDER_WORK_PER_PIXEL_LIMIT = 6;
   const DENSE_STEP_RECT_MIN_POINTS = 256;
   const DENSE_STEP_RECT_MAX_WIDTH = 2;
+  // Canvas2D rasterizes one long, dense, self-overlapping stroke far slower
+  // than the same stroke cut into short pieces. Opaque lines of at least
+  // DENSE_LINE_PIECE_MIN_POINTS vertices are therefore stroked in pieces that
+  // share an end vertex; their round caps meet exactly like a round join.
+  const DENSE_LINE_PIECE_MIN_POINTS = 256;
+  const DENSE_LINE_PIECE_POINTS = 64;
   // Preserve a bounded set of meaningful finite runs inside a coarse bucket.
   // Fragmented connected series retain the runs containing global extrema and
   // the longest run; singleton-only buckets collapse to a break.
@@ -313,6 +320,7 @@ export function createLineChartEngine(
   let interpolation: "none" | "linear" | "spline" = "linear";
   const ssr = options.ssr ?? false;
   const stats = createStatsState();
+  let reportedPartialReveal = false;
   const benchmarkPhaseDurations = LINE_RENDER_BENCHMARK_ENABLED
     ? new Float64Array(BENCHMARK_PHASE_COUNT)
     : null;
@@ -1294,6 +1302,9 @@ export function createLineChartEngine(
   let lodLevelsBuilt = 0;
   interface LODBuild {
     sourceDataLength: number;
+    // Set while a streaming hierarchy is extended: the source is only the tail
+    // of the samples, so a level is built even when that tail is one bucket.
+    tail?: boolean;
     sourceStartIndex: number;
     x: Float64Array;
     series: Float64Array[];
@@ -1684,6 +1695,8 @@ export function createLineChartEngine(
   let hasCompletedLODBuild = false;
 
   function resetRawLODLevels(): void {
+    invalidateDataCaches();
+    resetTooltipRatchet(state);
     hasCompletedLODBuild = false;
     lodLevelsBySeries = [];
     rangeLodLevelsBySeries = [];
@@ -1788,7 +1801,7 @@ export function createLineChartEngine(
       clearTimeout(lodBuildTimer);
       lodBuildTimer = null;
     }
-    if (!hasCompletedLODBuild && activeLODBuild && lodLevelsBySeries === activeLODBuild.levels) {
+    if (!hasCompletedLODBuild && activeLODBuild) {
       for (const levels of lodLevelsBySeries) {
         if (levels && levels.length > 1) levels.length = 1;
       }
@@ -1896,9 +1909,7 @@ export function createLineChartEngine(
   }
 
   function hasBuiltLOD(): boolean {
-    if (!hasCompletedLODBuild || (activeLODBuild && lodLevelsBySeries === activeLODBuild.levels)) {
-      return false;
-    }
+    if (!hasCompletedLODBuild) return false;
     const levels = lodLevelsBySeries[0];
     return !!levels && levels.some((level) => level.bucketSize > 1 && level.bucketCount > 0);
   }
@@ -1946,6 +1957,7 @@ export function createLineChartEngine(
     streamingBoundsIndex = null;
     writeIndex = 0;
     bufferFull = false;
+    totalPointsReceived = 0;
     previousDataLength = 0;
     state.dataLoadStartTime = performance.now();
     state.isFirstRender = true;
@@ -2003,9 +2015,11 @@ export function createLineChartEngine(
       }
       for (let i = 0; i < dataLength; i++) {
         if (range) {
-          const low = getRangeLowerAt(s, i);
-          const high = getRangeUpperAt(s, i);
-          if (Number.isFinite(low) && Number.isFinite(high)) {
+          const edgeA = range.low[i];
+          const edgeB = range.high[i];
+          if (Number.isFinite(edgeA) && Number.isFinite(edgeB)) {
+            const low = edgeA <= edgeB ? edgeA : edgeB;
+            const high = edgeA <= edgeB ? edgeB : edgeA;
             if (low < globalYMin) globalYMin = low;
             if (high > globalYMax) globalYMax = high;
           } else {
@@ -2053,6 +2067,7 @@ export function createLineChartEngine(
   }
 
   function initRingBuffer(maxPoints: number, count: number, nextDataVersion?: number) {
+    const replacingData = dataLength > 0;
     stopped = false;
     // Cancel work for the previous dataset before replacing its storage.
     cancelLODWork();
@@ -2102,6 +2117,7 @@ export function createLineChartEngine(
     resetRawLODLevels();
     lodBuildComplete = false;
     lodLevelsBuilt = 1;
+    if (replacingData) emitViewportSync();
   }
 
   function addDataPoints(timestamps: Float64Array, valuesBySeries: Float64Array[]) {
@@ -2144,9 +2160,12 @@ export function createLineChartEngine(
     updateRawLODLevelLengths();
     invalidateDataCaches();
 
-    if (dataLength > 1000 && (!hasBuiltLOD() || previousDataLength === 0)) {
+    if (activeLODBuild && !lodRebuildRequested) {
+      // The running build publishes its snapshot; its completion then extends
+      // that hierarchy with everything appended in the meantime.
+    } else if (dataLength > 1000 && (!hasBuiltLOD() || previousDataLength === 0)) {
       buildLODLevels();
-    } else {
+    } else if (!extendStreamingLODLevels()) {
       scheduleLODRebuild();
     }
     previousDataLength = dataLength;
@@ -2260,6 +2279,229 @@ export function createLineChartEngine(
     }
   }
 
+  /** A typed array with room for `length` items, keeping its first `used`. */
+  function growLODArray<T extends Float64Array | Uint32Array | Uint8Array>(
+    array: T,
+    used: number,
+    length: number,
+  ): T {
+    if (array.length >= length) return array;
+    const grown = new (array.constructor as new (length: number) => T)(
+      Math.max(length, Math.ceil(array.length * 1.5)),
+    );
+    grown.set(array.subarray(0, used) as never);
+    return grown;
+  }
+
+  /** `length` ring samples starting at absolute sample index `start`, in order. */
+  function readRingSpan(column: Float64Array, start: number, length: number): Float64Array {
+    const physicalStart = start % ringBufferMaxPoints;
+    if (physicalStart + length <= ringBufferMaxPoints) {
+      return column.subarray(physicalStart, physicalStart + length);
+    }
+    const span = new Float64Array(length);
+    const firstLength = ringBufferMaxPoints - physicalStart;
+    span.set(column.subarray(physicalStart));
+    span.set(column.subarray(0, length - firstLength), firstLength);
+    return span;
+  }
+
+  /**
+   * Append the buckets of a freshly built tail level to a published level.
+   * The tail starts at bucket `firstBucket` of the published level, replacing
+   * its previous partial bucket, so the result equals a full build over the
+   * same source.
+   */
+  function appendLODLevelTail(
+    level: LODLevel,
+    tail: LODLevel,
+    firstBucket: number,
+    sourceDataLength: number,
+  ): void {
+    const bucketSize = level.bucketSize;
+    const bucketCount = firstBucket + tail.bucketCount;
+
+    level.data = growLODArray(level.data, firstBucket * 8, bucketCount * 8);
+    level.data.set(tail.data, firstBucket * 8);
+    level.internalGapBuckets = growLODArray(level.internalGapBuckets, firstBucket, bucketCount);
+    level.internalGapBuckets.set(tail.internalGapBuckets, firstBucket);
+
+    level.renderOffsets = growLODArray(level.renderOffsets, firstBucket + 1, bucketCount + 1);
+    const renderBase = level.renderOffsets[firstBucket];
+    for (let bucket = 1; bucket <= tail.bucketCount; bucket++) {
+      level.renderOffsets[firstBucket + bucket] = renderBase + tail.renderOffsets[bucket];
+    }
+
+    const tailHasGaps = tail.gapOffsets.length > 0;
+    if (level.gapOffsets.length > 0 || tailHasGaps) {
+      // Offsets stay zero up to the first gap bucket, as in a full build.
+      level.gapOffsets = growLODArray(
+        level.gapOffsets,
+        Math.min(level.gapOffsets.length, firstBucket + 1),
+        bucketCount + 1,
+      );
+      const gapBase = level.gapOffsets[firstBucket];
+      for (let bucket = 1; bucket <= tail.bucketCount; bucket++) {
+        level.gapOffsets[firstBucket + bucket] =
+          gapBase + (tailHasGaps ? tail.gapOffsets[bucket] : 0);
+      }
+      const tailGapPoints = tailHasGaps ? tail.gapOffsets[tail.bucketCount] : 0;
+      level.gapData = growLODArray(level.gapData, gapBase * 2, (gapBase + tailGapPoints) * 2);
+      level.gapData.set(tail.gapData.subarray(0, tailGapPoints * 2), gapBase * 2);
+      level.gapSourceIndices = growLODArray(
+        level.gapSourceIndices,
+        gapBase,
+        gapBase + tailGapPoints,
+      );
+      // Tail indices are relative to the tail; the level stores source indices.
+      const indexOffset = firstBucket * bucketSize;
+      for (let point = 0; point < tailGapPoints; point++) {
+        const sourceIndex = tail.gapSourceIndices[point];
+        level.gapSourceIndices[gapBase + point] =
+          sourceIndex === GAP_BREAK_SOURCE_INDEX ? sourceIndex : sourceIndex + indexOffset;
+      }
+    }
+
+    level.bucketCount = bucketCount;
+    level.sourceDataLength = sourceDataLength;
+  }
+
+  /**
+   * Drop whole buckets that the ring no longer retains from the front of a
+   * level. `droppedSamples` is a multiple of every bucket size, so all levels
+   * stay aligned to the same source index.
+   */
+  function dropLODLevelPrefix(level: LODLevel, droppedSamples: number): void {
+    const dropped = droppedSamples / level.bucketSize;
+    const bucketCount = level.bucketCount - dropped;
+    level.data.copyWithin(0, dropped * 8, level.bucketCount * 8);
+    level.internalGapBuckets.copyWithin(0, dropped, level.bucketCount);
+
+    const renderBase = level.renderOffsets[dropped];
+    for (let bucket = 0; bucket <= bucketCount; bucket++) {
+      level.renderOffsets[bucket] = level.renderOffsets[bucket + dropped] - renderBase;
+    }
+
+    if (level.gapOffsets.length > 0) {
+      const gapBase = level.gapOffsets[dropped];
+      const gapPoints = level.gapOffsets[level.bucketCount] - gapBase;
+      for (let bucket = 0; bucket <= bucketCount; bucket++) {
+        level.gapOffsets[bucket] = level.gapOffsets[bucket + dropped] - gapBase;
+      }
+      level.gapData.copyWithin(0, gapBase * 2, (gapBase + gapPoints) * 2);
+      for (let point = 0; point < gapPoints; point++) {
+        const sourceIndex = level.gapSourceIndices[gapBase + point];
+        level.gapSourceIndices[point] =
+          sourceIndex === GAP_BREAK_SOURCE_INDEX ? sourceIndex : sourceIndex - droppedSamples;
+      }
+    }
+
+    level.bucketCount = bucketCount;
+    level.sourceDataLength -= droppedSamples;
+    level.sourceStartIndex += droppedSamples;
+  }
+
+  /**
+   * Bring a completed ring-buffer hierarchy up to date with the samples
+   * appended since it was built. Each level rebuilds its partial tail bucket
+   * and any new buckets. Return false when the tail has already been evicted.
+   */
+  function extendStreamingLODLevels(): boolean {
+    if (!ringBufferMode || !dataX || activeLODBuild || lodRebuildRequested || !hasBuiltLOD()) {
+      return false;
+    }
+
+    const seriesCount = seriesConfig.count;
+    const reference = lodLevelsBySeries[0];
+    const sourceStartIndex = reference[reference.length - 1].sourceStartIndex;
+    const windowStart = totalPointsReceived - dataLength;
+    const sourceDataLength = totalPointsReceived - sourceStartIndex;
+
+    for (let levelIdx = 1; levelIdx < LOD_BUCKET_SIZES.length; levelIdx++) {
+      const bucketSize = LOD_BUCKET_SIZES[levelIdx];
+      const existing = reference.find((level) => level.bucketSize === bucketSize);
+      // A full build holds a level only once the retained samples outgrow it.
+      if (!existing && (bucketSize >= dataLength || bucketSize >= sourceDataLength)) continue;
+
+      const builtLength = existing ? existing.sourceDataLength : 0;
+      if (builtLength === sourceDataLength) continue;
+      const firstBucket = Math.floor(builtLength / bucketSize);
+      const tailStart = sourceStartIndex + firstBucket * bucketSize;
+      // The first bucket to (re)build must still be retained by the ring.
+      if (builtLength > sourceDataLength || tailStart < windowStart) return false;
+
+      for (let s = 0; s < seriesCount; s++) {
+        const level = lodLevelsBySeries[s]?.find((item) => item.bucketSize === bucketSize);
+        if (
+          !!level !== !!existing ||
+          (level &&
+            (level.sourceDataLength !== builtLength || level.sourceStartIndex !== sourceStartIndex))
+        ) {
+          return false;
+        }
+      }
+
+      const tailLength = sourceDataLength - firstBucket * bucketSize;
+      // A fresh build per level holds no finer level, so the tail is always
+      // summarized from its own samples.
+      const build: LODBuild = {
+        sourceDataLength: tailLength,
+        sourceStartIndex,
+        x: readRingSpan(dataX, tailStart, tailLength),
+        series: dataSeries.map((column) => readRingSpan(column, tailStart, tailLength)),
+        levels: lodLevelsBySeries.map((levels) => [levels[0]]),
+        rangeLevels: lodLevelsBySeries.map(() => null),
+        tail: true,
+      };
+      activeLODBuild = build;
+      try {
+        buildLODLevel(levelIdx, tailLength);
+      } finally {
+        activeLODBuild = null;
+      }
+
+      for (let s = 0; s < seriesCount; s++) {
+        const tail = build.levels[s].find((item) => item.bucketSize === bucketSize);
+        if (!tail) return false;
+        const levels = lodLevelsBySeries[s];
+        let level = levels.find((item) => item.bucketSize === bucketSize);
+        if (!level) {
+          level = {
+            bucketSize,
+            bucketCount: 0,
+            sourceDataLength: 0,
+            sourceStartIndex,
+            data: new Float64Array(0),
+            internalGapBuckets: new Uint8Array(0),
+            gapData: new Float64Array(0),
+            gapSourceIndices: new Uint32Array(0),
+            gapOffsets: new Uint32Array(0),
+            renderOffsets: new Uint32Array(1),
+          };
+          const insertIdx = levels.findIndex((item) => item.bucketSize > bucketSize);
+          if (insertIdx === -1) levels.push(level);
+          else levels.splice(insertIdx, 0, level);
+        }
+        appendLODLevelTail(level, tail, firstBucket, sourceDataLength);
+      }
+    }
+
+    // Buckets the ring has evicted are never read again. Dropping them in
+    // multiples of the coarsest bucket keeps every level aligned and the
+    // arrays bounded by the buffer.
+    const coarsestBucketSize = reference[reference.length - 1].bucketSize;
+    const staleSamples = windowStart - sourceStartIndex;
+    if (staleSamples >= Math.max(coarsestBucketSize, dataLength / 5)) {
+      const droppedSamples = Math.floor(staleSamples / coarsestBucketSize) * coarsestBucketSize;
+      for (let s = 0; s < seriesCount; s++) {
+        for (const level of lodLevelsBySeries[s]) {
+          if (level.bucketSize > 1) dropLODLevelPrefix(level, droppedSamples);
+        }
+      }
+    }
+    return true;
+  }
+
   function buildLODLevels() {
     if (!dataX || stopped) return;
     if (activeLODBuild) {
@@ -2305,20 +2547,38 @@ export function createLineChartEngine(
           : null,
       ),
     };
-    if (ringBufferMode && bufferFull) copyLODBuildSource(build, writeIndex);
+    if (ringBufferMode && bufferFull && writeIndex !== 0) copyLODBuildSource(build, writeIndex);
     activeLODBuild = build;
-    if (!retainLevels) {
-      lodLevelsBySeries = build.levels;
-      rangeLodLevelsBySeries = build.rangeLevels;
-      lodLevelsBuilt = 1;
+    let coarsestIdx = LOD_BUCKET_SIZES.length - 1;
+    while (coarsestIdx > 1 && LOD_BUCKET_SIZES[coarsestIdx] >= sourceDataLength) coarsestIdx--;
+    buildLODLevel(coarsestIdx, sourceDataLength);
+    if (!retainLevels && !ssr) {
+      // Keep every series on the same coarse grid until all finer levels are ready.
+      lodLevelsBySeries = build.levels.map((levels) => levels.slice());
+      rangeLodLevelsBySeries = build.rangeLevels.map((levels) => levels?.slice() ?? null);
+      lodLevelsBuilt = build.levels[0]?.length ?? 1;
     }
 
-    const coarsestIdx = LOD_BUCKET_SIZES.length - 1;
-    buildLODLevel(coarsestIdx, sourceDataLength);
-    resetCachedYMinMax();
-    if (!retainLevels) lodLevelsBuilt = build.levels[0]?.length ?? 1;
+    let nextSeries = 0;
+    const buildRemaining = () => {
+      if (stopped || activeLODBuild !== build) return;
+      lodBuildTimer = null;
+      const deadline = performance.now() + 8;
+      while (nextSeries < build.series.length) {
+        for (let idx = 1; idx < coarsestIdx; idx++) {
+          buildLODLevel(idx, sourceDataLength, nextSeries);
+        }
+        nextSeries++;
+        if (!ssr && nextSeries < build.series.length && performance.now() >= deadline) {
+          lodBuildTimer = rendererScheduler.scheduleTask(buildRemaining, 0);
+          return;
+        }
+      }
+      publishLODLevels(build);
+    };
 
-    buildRemainingLODs(coarsestIdx - 1, build);
+    if (ssr || coarsestIdx === 1) buildRemaining();
+    else lodBuildTimer = rendererScheduler.scheduleTask(buildRemaining, 10);
   }
 
   function getLODXAt(index: number): number {
@@ -2928,6 +3188,156 @@ export function createLineChartEngine(
     return target.length / 3 - startPoint;
   }
 
+  /**
+   * The next finer level of the active build, when that build already holds it
+   * for the same source. Absent for the finest summary level, for sparse
+   * hierarchies, and for a level built on its own.
+   */
+  function findFinerLODLevel<
+    T extends { bucketSize: number; sourceDataLength: number; sourceStartIndex: number },
+  >(levels: T[], bucketSize: number, sourceDataLength: number): T | null {
+    const levelIdx = LOD_BUCKET_SIZES.indexOf(bucketSize);
+    if (levelIdx < 2) return null;
+    const finerBucketSize = LOD_BUCKET_SIZES[levelIdx - 1];
+    for (const level of levels) {
+      if (
+        level.bucketSize === finerBucketSize &&
+        level.sourceDataLength === sourceDataLength &&
+        level.sourceStartIndex === activeLODBuild!.sourceStartIndex
+      ) {
+        return level;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Summarize one bucket from the finer buckets that tile it instead of from
+   * the raw samples. This is exact only when every finer bucket is an unbroken
+   * run of finite samples: its first and last points are then real samples and
+   * its two stored extremes, kept in source order, are its minimum and maximum.
+   * Returns false when any finer bucket holds a gap; the caller then scans the
+   * raw samples for this bucket.
+   */
+  function foldLineLODBucket(
+    finer: LODLevel,
+    firstChild: number,
+    childrenPerBucket: number,
+    target: Float64Array,
+    targetBase: number,
+  ): boolean {
+    const endChild = Math.min(firstChild + childrenPerBucket, finer.bucketCount);
+    if (firstChild >= endChild) return false;
+
+    const data = finer.data;
+    const gapKinds = finer.internalGapBuckets;
+    let minX = 0;
+    let minY = 0;
+    let minOrder = 0;
+    let maxX = 0;
+    let maxY = 0;
+    let maxOrder = 0;
+
+    for (let child = firstChild; child < endChild; child++) {
+      const base = child * 8;
+      const firstY = data[base + 1];
+      const lastY = data[base + 7];
+      // A gap at either edge is stored as a NaN first or last point.
+      if (gapKinds[child] !== 0 || firstY !== firstY || lastY !== lastY) return false;
+
+      const minFirst = data[base + 3] <= data[base + 5];
+      const minBase = base + (minFirst ? 2 : 4);
+      const maxBase = base + (minFirst ? 4 : 2);
+      const order = (child - firstChild) * 2;
+      if (child === firstChild || data[minBase + 1] < minY) {
+        minX = data[minBase];
+        minY = data[minBase + 1];
+        minOrder = order + (minFirst ? 0 : 1);
+      }
+      if (child === firstChild || data[maxBase + 1] > maxY) {
+        maxX = data[maxBase];
+        maxY = data[maxBase + 1];
+        maxOrder = order + (minFirst ? 1 : 0);
+      }
+    }
+
+    const firstBase = firstChild * 8;
+    const lastBase = (endChild - 1) * 8;
+    target[targetBase] = data[firstBase];
+    target[targetBase + 1] = data[firstBase + 1];
+    if (minOrder <= maxOrder) {
+      target[targetBase + 2] = minX;
+      target[targetBase + 3] = minY;
+      target[targetBase + 4] = maxX;
+      target[targetBase + 5] = maxY;
+    } else {
+      target[targetBase + 2] = maxX;
+      target[targetBase + 3] = maxY;
+      target[targetBase + 4] = minX;
+      target[targetBase + 5] = minY;
+    }
+    target[targetBase + 6] = data[lastBase + 6];
+    target[targetBase + 7] = data[lastBase + 7];
+    return true;
+  }
+
+  /** Range counterpart of foldLineLODBucket: lowest low and highest high. */
+  function foldRangeLODBucket(
+    finer: RangeLODLevel,
+    firstChild: number,
+    childrenPerBucket: number,
+    target: Float64Array,
+    targetBase: number,
+  ): boolean {
+    const endChild = Math.min(firstChild + childrenPerBucket, finer.bucketCount);
+    if (firstChild >= endChild) return false;
+
+    const data = finer.data;
+    const gapKinds = finer.internalGapBuckets;
+    let minBase = 0;
+    let minLow = 0;
+    let minOrder = 0;
+    let maxBase = 0;
+    let maxHigh = 0;
+    let maxOrder = 0;
+
+    for (let child = firstChild; child < endChild; child++) {
+      const base = child * 12;
+      const firstLow = data[base + 1];
+      const lastLow = data[base + 10];
+      if (gapKinds[child] !== 0 || firstLow !== firstLow || lastLow !== lastLow) return false;
+
+      // The stored extremes are the lowest-low and highest-high samples in
+      // source order; the one with the lower low is the lowest-low sample.
+      const minFirst = data[base + 4] <= data[base + 7];
+      const childMinBase = base + (minFirst ? 3 : 6);
+      const childMaxBase = base + (minFirst ? 6 : 3);
+      const order = (child - firstChild) * 2;
+      if (child === firstChild || data[childMinBase + 1] < minLow) {
+        minBase = childMinBase;
+        minLow = data[childMinBase + 1];
+        minOrder = order + (minFirst ? 0 : 1);
+      }
+      if (child === firstChild || data[childMaxBase + 2] > maxHigh) {
+        maxBase = childMaxBase;
+        maxHigh = data[childMaxBase + 2];
+        maxOrder = order + (minFirst ? 1 : 0);
+      }
+    }
+
+    const firstBase = firstChild * 12;
+    const lastBase = (endChild - 1) * 12 + 9;
+    const firstExtremeBase = minOrder <= maxOrder ? minBase : maxBase;
+    const secondExtremeBase = minOrder <= maxOrder ? maxBase : minBase;
+    for (let field = 0; field < 3; field++) {
+      target[targetBase + field] = data[firstBase + field];
+      target[targetBase + 3 + field] = data[firstExtremeBase + field];
+      target[targetBase + 6 + field] = data[secondExtremeBase + field];
+      target[targetBase + 9 + field] = data[lastBase + field];
+    }
+    return true;
+  }
+
   function buildRangeLODLevelForSeries(
     seriesIndex: number,
     bucketSize: number,
@@ -2943,8 +3353,27 @@ export function createLineChartEngine(
     let gapOffsets: Uint32Array | null = null;
     const renderOffsets = new Uint32Array(bucketCount + 1);
     const representativeRunScratch = new Int32Array(MAX_COMPACT_GAP_RUNS * GAP_RUN_FIELD_COUNT);
+    // Range columns are static-only, so logical and physical indices agree.
+    const range = rangeSeriesData[seriesIndex];
+    const lowSource = range ? range.low : emptyPresentationColumnData;
+    const highSource = range ? range.high : emptyPresentationColumnData;
+    const finerLevel = findFinerLODLevel(
+      activeLODBuild!.rangeLevels[seriesIndex] ?? [],
+      bucketSize,
+      sourceDataLength,
+    );
+    const childrenPerBucket = finerLevel ? bucketSize / finerLevel.bucketSize : 0;
 
     for (let b = 0; b < bucketCount; b++) {
+      if (
+        finerLevel &&
+        foldRangeLODBucket(finerLevel, b * childrenPerBucket, childrenPerBucket, lodData, b * 12)
+      ) {
+        if (gapOffsets) gapOffsets[b + 1] = gapValues.length / 3;
+        renderOffsets[b + 1] = renderOffsets[b] + 4;
+        continue;
+      }
+
       const start = b * bucketSize;
       const end = Math.min(start + bucketSize, sourceDataLength);
 
@@ -2957,9 +3386,11 @@ export function createLineChartEngine(
       let validCount = 0;
 
       for (let i = start; i < end; i++) {
-        const low = getRangeLowerAt(seriesIndex, i);
-        const high = getRangeUpperAt(seriesIndex, i);
-        if (!Number.isFinite(low) || !Number.isFinite(high)) continue;
+        const edgeA = lowSource[i];
+        const edgeB = highSource[i];
+        if (!Number.isFinite(edgeA) || !Number.isFinite(edgeB)) continue;
+        const low = edgeA <= edgeB ? edgeA : edgeB;
+        const high = edgeA <= edgeB ? edgeB : edgeA;
 
         validCount++;
         if (firstIdx === -1) {
@@ -3054,23 +3485,42 @@ export function createLineChartEngine(
     };
   }
 
-  function buildLODLevel(levelIdx: number, sourceDataLength: number) {
+  function buildLODLevel(levelIdx: number, sourceDataLength: number, seriesIndex?: number) {
     const bucketSize = LOD_BUCKET_SIZES[levelIdx];
-    if (bucketSize >= sourceDataLength) return;
+    if (bucketSize >= sourceDataLength && !activeLODBuild!.tail) return;
 
-    for (let s = 0; s < seriesConfig.count; s++) {
+    const xSource = activeLODBuild!.x;
+    const endSeries = seriesIndex === undefined ? seriesConfig.count : seriesIndex + 1;
+    for (let s = seriesIndex ?? 0; s < endSeries; s++) {
+      const ySource = activeLODBuild!.series[s];
+      const finerLevel = findFinerLODLevel(activeLODBuild!.levels[s], bucketSize, sourceDataLength);
+      const childrenPerBucket = finerLevel ? bucketSize / finerLevel.bucketSize : 0;
       const bucketCount = Math.ceil(sourceDataLength / bucketSize);
+      // Leave room through the first compaction so a full ring's next append avoids a full copy.
+      const capacity =
+        ringBufferMode && !activeLODBuild!.tail && sourceDataLength === ringBufferMaxPoints
+          ? Math.ceil(bucketCount * 1.25)
+          : bucketCount;
       // 8 floats per bucket: first(x,y), min/max ordered by x (x,y,x,y), last(x,y)
-      const lodData = new Float64Array(bucketCount * 8);
-      const internalGapBuckets = new Uint8Array(bucketCount);
+      const lodData = new Float64Array(capacity * 8);
+      const internalGapBuckets = new Uint8Array(capacity);
       const gapValues: number[] = [];
       const gapSourceIndices: number[] = [];
       let gapOffsets: Uint32Array | null = null;
-      const renderOffsets = new Uint32Array(bucketCount + 1);
+      const renderOffsets = new Uint32Array(capacity + 1);
       const representativeRunScratch = new Int32Array(MAX_COMPACT_GAP_RUNS * GAP_RUN_FIELD_COUNT);
       const preserveSingletonRuns = isDiscreteSeriesType(getSeriesType(s));
 
       for (let b = 0; b < bucketCount; b++) {
+        if (
+          finerLevel &&
+          foldLineLODBucket(finerLevel, b * childrenPerBucket, childrenPerBucket, lodData, b * 8)
+        ) {
+          if (gapOffsets) gapOffsets[b + 1] = gapValues.length / 2;
+          renderOffsets[b + 1] = renderOffsets[b] + 4;
+          continue;
+        }
+
         const start = b * bucketSize;
         const end = Math.min(start + bucketSize, sourceDataLength);
 
@@ -3084,7 +3534,7 @@ export function createLineChartEngine(
         let validCount = 0;
 
         for (let i = start; i < end; i++) {
-          const val = getLODYAt(s, i);
+          const val = ySource[i];
           if (!Number.isFinite(val)) continue;
 
           validCount++;
@@ -3122,20 +3572,20 @@ export function createLineChartEngine(
             lodData[baseIdx] = NaN;
             lodData[baseIdx + 1] = NaN;
           } else {
-            lodData[baseIdx] = getLODXAt(firstIdx);
-            lodData[baseIdx + 1] = getLODYAt(s, firstIdx);
+            lodData[baseIdx] = xSource[firstIdx];
+            lodData[baseIdx + 1] = ySource[firstIdx];
           }
 
           // Min/Max in temporal order
           if (minIdx <= maxIdx) {
-            lodData[baseIdx + 2] = getLODXAt(minIdx);
+            lodData[baseIdx + 2] = xSource[minIdx];
             lodData[baseIdx + 3] = minY;
-            lodData[baseIdx + 4] = getLODXAt(maxIdx);
+            lodData[baseIdx + 4] = xSource[maxIdx];
             lodData[baseIdx + 5] = maxY;
           } else {
-            lodData[baseIdx + 2] = getLODXAt(maxIdx);
+            lodData[baseIdx + 2] = xSource[maxIdx];
             lodData[baseIdx + 3] = maxY;
-            lodData[baseIdx + 4] = getLODXAt(minIdx);
+            lodData[baseIdx + 4] = xSource[minIdx];
             lodData[baseIdx + 5] = minY;
           }
 
@@ -3144,8 +3594,8 @@ export function createLineChartEngine(
             lodData[baseIdx + 6] = NaN;
             lodData[baseIdx + 7] = NaN;
           } else {
-            lodData[baseIdx + 6] = getLODXAt(lastIdx);
-            lodData[baseIdx + 7] = getLODYAt(s, lastIdx);
+            lodData[baseIdx + 6] = xSource[lastIdx];
+            lodData[baseIdx + 7] = ySource[lastIdx];
           }
 
           let gapPointCount = 0;
@@ -3171,7 +3621,7 @@ export function createLineChartEngine(
               } else {
                 internalGapBuckets[b] = 1;
               }
-              gapOffsets ??= new Uint32Array(bucketCount + 1);
+              gapOffsets ??= new Uint32Array(capacity + 1);
             }
           }
           if (gapOffsets) gapOffsets[b + 1] = gapValues.length / 2;
@@ -3221,44 +3671,30 @@ export function createLineChartEngine(
     }
   }
 
-  function buildRemainingLODs(startIdx: number, build: LODBuild) {
-    if (stopped || activeLODBuild !== build) return;
-
-    if (startIdx < 1) {
-      lodLevelsBySeries = build.levels;
-      rangeLodLevelsBySeries = build.rangeLevels;
-      updateRawLODLevelLengths();
-      activeLODBuild = null;
-      hasCompletedLODBuild = true;
-      lodLevelsBuilt = LOD_BUCKET_SIZES.length;
-      lodBuildComplete = true;
-      stats.nextEmitAt = 0;
-      state.cacheValid = false; // Force re-render with all LODs available
-      state.rangePreviewValid = false; // Re-render preview with final LOD levels
-      resetCachedYMinMax();
-      scheduleRender();
-      if (lodRebuildRequested) scheduleLODRebuild();
-      return;
+  function publishLODLevels(build: LODBuild) {
+    lodLevelsBySeries = build.levels;
+    rangeLodLevelsBySeries = build.rangeLevels;
+    updateRawLODLevelLengths();
+    activeLODBuild = null;
+    hasCompletedLODBuild = true;
+    lodLevelsBuilt = LOD_BUCKET_SIZES.length;
+    lodBuildComplete = true;
+    stats.nextEmitAt = 0;
+    state.cacheValid = false; // Force re-render with all LODs available
+    state.rangePreviewValid = false; // Re-render preview with final LOD levels
+    resetCachedYMinMax();
+    if (!ssr) scheduleRender();
+    if (lodRebuildRequested) {
+      scheduleLODRebuild();
+    } else if (
+      ringBufferMode &&
+      totalPointsReceived !== build.sourceStartIndex + build.sourceDataLength &&
+      !extendStreamingLODLevels()
+    ) {
+      // Samples arrived while this snapshot was building and it cannot be
+      // extended to cover them.
+      scheduleLODRebuild();
     }
-
-    if (ssr) {
-      for (let idx = startIdx; idx >= 1; idx--) {
-        buildLODLevel(idx, build.sourceDataLength);
-        resetCachedYMinMax();
-        if (lodLevelsBySeries === build.levels) lodLevelsBuilt = build.levels[0]?.length ?? 1;
-      }
-      buildRemainingLODs(0, build);
-      return;
-    }
-
-    lodBuildTimer = rendererScheduler.scheduleTask(() => {
-      if (stopped || activeLODBuild !== build) return;
-      lodBuildTimer = null;
-      buildLODLevel(startIdx, build.sourceDataLength);
-      resetCachedYMinMax();
-      if (lodLevelsBySeries === build.levels) lodLevelsBuilt = build.levels[0]?.length ?? 1;
-      buildRemainingLODs(startIdx - 1, build);
-    }, 10);
   }
 
   function scheduleLODRebuild(delayMs = 100): void {
@@ -3575,23 +4011,6 @@ export function createLineChartEngine(
     return ringBufferMode ? totalPointsReceived - dataLength - level.sourceStartIndex : 0;
   }
 
-  function hasLODSourceForRange(
-    level: Pick<LODLevel, "bucketSize" | "sourceDataLength" | "sourceStartIndex">,
-    startIdx: number,
-    endIdx: number,
-  ): boolean {
-    const offset = getLODSourceOffset(level);
-    const firstBucket = Math.max(
-      Math.floor((startIdx + offset) / level.bucketSize),
-      Math.ceil(offset / level.bucketSize),
-    );
-    const lastBucket = Math.min(
-      Math.floor((endIdx + offset) / level.bucketSize),
-      Math.floor(level.sourceDataLength / level.bucketSize) - 1,
-    );
-    return firstBucket <= lastBucket;
-  }
-
   function largestContainedLODIndex(
     levels: Array<{ bucketSize: number; sourceStartIndex: number }>,
     cursor: number,
@@ -3869,6 +4288,159 @@ export function createLineChartEngine(
     return targetOffset;
   }
 
+  // Columns the gap-aware path must handle after a gap-free attempt failed.
+  // Gap-bearing data tends to cluster, so skipping the attempt for the next few
+  // columns bounds the work a failed attempt repeats.
+  const PRESENTATION_GAP_FREE_RETRY_COLUMNS = 8;
+  let presentationGapAwareColumnsRemaining = 0;
+
+  /**
+   * Summarize a column whose samples are all finite without the run scratch.
+   * Such a column is one unbroken run, so first/min/max/last fold into locals.
+   * Returns 0, leaving the query counters untouched, as soon as a gap, a
+   * compact-gap bucket, or a non-finite value shows the column needs the
+   * gap-aware path; that path then recomputes the whole column.
+   */
+  function writeGapFreePresentationColumn(
+    seriesIndex: number,
+    startIdx: number,
+    endIdx: number,
+    target: Float64Array,
+    targetBase: number,
+  ): number {
+    const levels = lodLevelsBySeries[seriesIndex];
+    let cursor = startIdx;
+    let order = 0;
+    let visits = 0;
+    let largestBucket = 0;
+    let firstX = 0;
+    let firstY = 0;
+    let minX = 0;
+    let minY = 0;
+    let minOrder = 0;
+    let maxX = 0;
+    let maxY = 0;
+    let maxOrder = 0;
+    let lastX = 0;
+    let lastY = 0;
+
+    while (cursor <= endIdx) {
+      let selectedLevel: LODLevel | null = null;
+      let selectedBucket = -1;
+      const remaining = endIdx - cursor + 1;
+
+      for (
+        let levelIndex = largestContainedLODIndex(levels, cursor, remaining);
+        levelIndex >= 1;
+        levelIndex--
+      ) {
+        visits++;
+        const level = levels[levelIndex];
+        const bucket = (cursor + getLODSourceOffset(level)) / level.bucketSize;
+        if (
+          bucket < 0 ||
+          bucket >= level.bucketCount ||
+          !isLODSourceCurrentForBucket(level, bucket)
+        ) {
+          continue;
+        }
+        if (level.internalGapBuckets[bucket] !== 0) return 0;
+        selectedLevel = level;
+        selectedBucket = bucket;
+        break;
+      }
+
+      if (selectedLevel) {
+        const data = selectedLevel.data;
+        const sourceBase = selectedBucket * 8;
+        // A finite sum of the bucket proves all eight stored values are finite.
+        const sum =
+          data[sourceBase] +
+          data[sourceBase + 1] +
+          data[sourceBase + 2] +
+          data[sourceBase + 3] +
+          data[sourceBase + 4] +
+          data[sourceBase + 5] +
+          data[sourceBase + 6] +
+          data[sourceBase + 7];
+        if (sum - sum !== 0) return 0;
+
+        for (let pointBase = sourceBase; pointBase < sourceBase + 8; pointBase += 2) {
+          const x = data[pointBase];
+          const y = data[pointBase + 1];
+          if (order === 0) {
+            firstX = minX = maxX = x;
+            firstY = minY = maxY = y;
+          } else {
+            if (y < minY) {
+              minX = x;
+              minY = y;
+              minOrder = order;
+            }
+            if (y > maxY) {
+              maxX = x;
+              maxY = y;
+              maxOrder = order;
+            }
+          }
+          lastX = x;
+          lastY = y;
+          order++;
+        }
+        cursor += selectedLevel.bucketSize;
+        if (selectedLevel.bucketSize > largestBucket) largestBucket = selectedLevel.bucketSize;
+        continue;
+      }
+
+      visits++;
+      const x = getXAt(cursor);
+      const y = getYAt(seriesIndex, cursor);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
+      if (order === 0) {
+        firstX = minX = maxX = x;
+        firstY = minY = maxY = y;
+      } else {
+        if (y < minY) {
+          minX = x;
+          minY = y;
+          minOrder = order;
+        }
+        if (y > maxY) {
+          maxX = x;
+          maxY = y;
+          maxOrder = order;
+        }
+      }
+      lastX = x;
+      lastY = y;
+      order++;
+      cursor++;
+    }
+
+    if (order === 0) return 0;
+
+    lastPresentationQueryVisits += visits;
+    if (largestBucket > lastPresentationLargestBucket) {
+      lastPresentationLargestBucket = largestBucket;
+    }
+    target[targetBase] = firstX;
+    target[targetBase + 1] = firstY;
+    if (minOrder <= maxOrder) {
+      target[targetBase + 2] = minX;
+      target[targetBase + 3] = minY;
+      target[targetBase + 4] = maxX;
+      target[targetBase + 5] = maxY;
+    } else {
+      target[targetBase + 2] = maxX;
+      target[targetBase + 3] = maxY;
+      target[targetBase + 4] = minX;
+      target[targetBase + 5] = minY;
+    }
+    target[targetBase + 6] = lastX;
+    target[targetBase + 7] = lastY;
+    return 4;
+  }
+
   function writeHierarchicalPresentationColumn(
     seriesIndex: number,
     startIdx: number,
@@ -3881,6 +4453,20 @@ export function createLineChartEngine(
   ): number {
     if (targetBase + PRESENTATION_MAX_POINTS_PER_COLUMN * 2 > target.length) {
       return -1;
+    }
+
+    if (presentationGapAwareColumnsRemaining > 0) {
+      presentationGapAwareColumnsRemaining--;
+    } else {
+      const written = writeGapFreePresentationColumn(
+        seriesIndex,
+        startIdx,
+        endIdx,
+        target,
+        targetBase,
+      );
+      if (written > 0) return written;
+      presentationGapAwareColumnsRemaining = PRESENTATION_GAP_FREE_RETRY_COLUMNS;
     }
 
     for (let slot = 0; slot < PRESENTATION_RUN_SCRATCH_SLOTS; slot++) {
@@ -4624,6 +5210,89 @@ export function createLineChartEngine(
     return presentationResolvedRangeGridDelta;
   }
 
+  // Where each grid column ends depends only on the shared X column and the
+  // resolved grid, never on the series. One getRenderData pass therefore
+  // searches the boundaries once and every further series reuses them.
+  interface PresentationColumnStarts {
+    pass: number;
+    startIdx: number;
+    endIdx: number;
+    anchor: number;
+    delta: number;
+    firstGridIndex: number;
+    lastGridIndex: number;
+    starts: Int32Array;
+  }
+
+  function createPresentationColumnStarts(): PresentationColumnStarts {
+    return {
+      pass: -1,
+      startIdx: 0,
+      endIdx: 0,
+      anchor: 0,
+      delta: 0,
+      firstGridIndex: 0,
+      lastGridIndex: 0,
+      starts: new Int32Array(0),
+    };
+  }
+
+  let presentationRenderPass = 0;
+  // Centre lines and reduced-density range bands can resolve different grids
+  // in the same pass, so each keeps its own boundaries.
+  const centerPresentationColumnStarts = createPresentationColumnStarts();
+  const rangePresentationColumnStarts = createPresentationColumnStarts();
+
+  /** First source index after each grid column, indexed from firstGridIndex. */
+  function resolvePresentationColumnStarts(
+    cache: PresentationColumnStarts,
+    startIdx: number,
+    endIdx: number,
+    anchor: number,
+    delta: number,
+    firstGridIndex: number,
+    lastGridIndex: number,
+  ): Int32Array {
+    if (
+      cache.pass === presentationRenderPass &&
+      cache.startIdx === startIdx &&
+      cache.endIdx === endIdx &&
+      cache.anchor === anchor &&
+      cache.delta === delta &&
+      cache.firstGridIndex === firstGridIndex &&
+      cache.lastGridIndex === lastGridIndex
+    ) {
+      return cache.starts;
+    }
+
+    const columnCount = lastGridIndex - firstGridIndex + 1;
+    if (cache.starts.length < columnCount) {
+      cache.starts = new Int32Array(Math.max(columnCount, cache.starts.length * 2, 256));
+    }
+    const starts = cache.starts;
+    let columnStartIdx = startIdx;
+    for (
+      let gridIndex = firstGridIndex;
+      gridIndex <= lastGridIndex && columnStartIdx <= endIdx;
+      gridIndex++
+    ) {
+      columnStartIdx =
+        gridIndex === lastGridIndex
+          ? endIdx + 1
+          : lowerBoundDataX(anchor + (gridIndex + 1) * delta, columnStartIdx, endIdx + 1);
+      starts[gridIndex - firstGridIndex] = columnStartIdx;
+    }
+
+    cache.pass = presentationRenderPass;
+    cache.startIdx = startIdx;
+    cache.endIdx = endIdx;
+    cache.anchor = anchor;
+    cache.delta = delta;
+    cache.firstGridIndex = firstGridIndex;
+    cache.lastGridIndex = lastGridIndex;
+    return starts;
+  }
+
   function buildHierarchicalPresentationColumns(
     seriesIndex: number,
     startIdx: number,
@@ -4666,21 +5335,27 @@ export function createLineChartEngine(
     }
 
     const buffer = ensurePresentationColumnBuffer(seriesIndex, lastGridIndex - firstGridIndex + 1);
+    const columnStarts = resolvePresentationColumnStarts(
+      centerPresentationColumnStarts,
+      startIdx,
+      endIdx,
+      anchor,
+      delta,
+      firstGridIndex,
+      lastGridIndex,
+    );
     let columnCount = 0;
     let pointCount = 0;
     let columnStartIdx = startIdx;
     const preserveSingletons = isDiscreteSeriesType(getSeriesType(seriesIndex));
+    presentationGapAwareColumnsRemaining = 0;
 
     for (
       let gridIndex = firstGridIndex;
       gridIndex <= lastGridIndex && columnStartIdx <= endIdx;
       gridIndex++
     ) {
-      const isLastGridColumn = gridIndex === lastGridIndex;
-      const columnRight = anchor + (gridIndex + 1) * delta;
-      const nextColumnStart = isLastGridColumn
-        ? endIdx + 1
-        : lowerBoundDataX(columnRight, columnStartIdx, endIdx + 1);
+      const nextColumnStart = columnStarts[gridIndex - firstGridIndex];
       const columnEndIdx = nextColumnStart - 1;
 
       if (columnEndIdx >= columnStartIdx) {
@@ -4797,6 +5472,15 @@ export function createLineChartEngine(
       seriesIndex,
       lastGridIndex - firstGridIndex + 1,
     );
+    const columnStarts = resolvePresentationColumnStarts(
+      rangePresentationColumnStarts,
+      startIdx,
+      endIdx,
+      anchor,
+      delta,
+      firstGridIndex,
+      lastGridIndex,
+    );
     let columnCount = 0;
     let pointCount = 0;
     let columnStartIdx = startIdx;
@@ -4805,10 +5489,7 @@ export function createLineChartEngine(
       gridIndex <= lastGridIndex && columnStartIdx <= endIdx;
       gridIndex++
     ) {
-      const nextColumnStart =
-        gridIndex === lastGridIndex
-          ? endIdx + 1
-          : lowerBoundDataX(anchor + (gridIndex + 1) * delta, columnStartIdx, endIdx + 1);
+      const nextColumnStart = columnStarts[gridIndex - firstGridIndex];
       const columnEndIdx = nextColumnStart - 1;
       if (columnEndIdx >= columnStartIdx) {
         const written = writeHierarchicalRangePresentationColumn(
@@ -4907,6 +5588,7 @@ export function createLineChartEngine(
     lastPresentationQueryVisits = 0;
     lastPresentationLargestBucket = 1;
     lastPresentationGridDelta = NaN;
+    presentationRenderPass++;
     if (!dataX || lodLevelsBySeries.length === 0) return [];
 
     const visibleLength = endIdx - startIdx + 1;
@@ -5222,7 +5904,28 @@ export function createLineChartEngine(
     let globalMin = Infinity;
     let globalMax = -Infinity;
 
-    const lodThreshold = 1000;
+    // All series share the X grid. Only whole buckets belong to the query.
+    let levelIndex = 0;
+    let startBucket = 0;
+    let endBucket = -1;
+    let firstRawEnd = endIdx;
+    let lastRawStart = endIdx + 1;
+    if (length > 1000) {
+      const levels = lodLevelsBySeries[0];
+      for (let i = levels.length - 1; i >= 1; i--) {
+        const level = levels[i];
+        const size = level.bucketSize;
+        if (Math.ceil(length / size) < 100) continue;
+        const offset = getLODSourceOffset(level);
+        startBucket = Math.ceil((startIdx + offset) / size);
+        endBucket = Math.floor(Math.min(endIdx + offset + 1, level.sourceDataLength) / size) - 1;
+        if (startBucket > endBucket) continue;
+        levelIndex = i;
+        firstRawEnd = startBucket * size - offset - 1;
+        lastRawStart = (endBucket + 1) * size - offset;
+        break;
+      }
+    }
 
     for (let s = 0; s < seriesConfig.count; s++) {
       if (!isSeriesVisible(s)) continue;
@@ -5235,32 +5938,8 @@ export function createLineChartEngine(
 
       const rangeLevels = rangeLodLevelsBySeries[s];
       if (rangeLevels) {
-        let rangeLod: RangeLODLevel | null = null;
-        let firstRawEnd = endIdx;
-        let lastRawStart = endIdx + 1;
-        if (length > lodThreshold && rangeLevels.length > 1) {
-          for (let i = rangeLevels.length - 1; i >= 1; i--) {
-            const candidate = rangeLevels[i];
-            const bucketCount = Math.ceil(length / candidate.bucketSize);
-            if (bucketCount >= 100 && hasLODSourceForRange(candidate, startIdx, endIdx)) {
-              rangeLod = candidate;
-              break;
-            }
-          }
-        }
-
-        if (rangeLod) {
-          const sourceOffset = getLODSourceOffset(rangeLod);
-          const startBucket = Math.max(
-            Math.floor((startIdx + sourceOffset) / rangeLod.bucketSize),
-            Math.ceil(sourceOffset / rangeLod.bucketSize),
-          );
-          const endBucket = Math.min(
-            Math.floor((endIdx + sourceOffset) / rangeLod.bucketSize),
-            Math.floor(rangeLod.sourceDataLength / rangeLod.bucketSize) - 1,
-          );
-          firstRawEnd = startBucket * rangeLod.bucketSize - sourceOffset - 1;
-          lastRawStart = (endBucket + 1) * rangeLod.bucketSize - sourceOffset;
+        if (levelIndex > 0) {
+          const rangeLod = rangeLevels[levelIndex];
 
           for (let b = startBucket; b <= endBucket; b++) {
             const baseIdx = b * 12;
@@ -5295,34 +5974,8 @@ export function createLineChartEngine(
         }
       }
 
-      const lodLevels = lodLevelsBySeries[s];
-
-      let lod: LODLevel | null = null;
-      let firstRawEnd = endIdx;
-      let lastRawStart = endIdx + 1;
-      if (length > lodThreshold && lodLevels.length > 1) {
-        for (let i = lodLevels.length - 1; i >= 1; i--) {
-          const candidate = lodLevels[i];
-          const bucketCount = Math.ceil(length / candidate.bucketSize);
-          if (bucketCount >= 100 && hasLODSourceForRange(candidate, startIdx, endIdx)) {
-            lod = candidate;
-            break;
-          }
-        }
-      }
-
-      if (lod) {
-        const sourceOffset = getLODSourceOffset(lod);
-        const startBucket = Math.max(
-          Math.floor((startIdx + sourceOffset) / lod.bucketSize),
-          Math.ceil(sourceOffset / lod.bucketSize),
-        );
-        const endBucket = Math.min(
-          Math.floor((endIdx + sourceOffset) / lod.bucketSize),
-          Math.floor(lod.sourceDataLength / lod.bucketSize) - 1,
-        );
-        firstRawEnd = startBucket * lod.bucketSize - sourceOffset - 1;
-        lastRawStart = (endBucket + 1) * lod.bucketSize - sourceOffset;
+      if (levelIndex > 0) {
+        const lod = lodLevelsBySeries[s][levelIndex];
 
         for (let b = startBucket; b <= endBucket; b++) {
           const baseIdx = b * 8;
@@ -5360,19 +6013,6 @@ export function createLineChartEngine(
 
     cachedYMinMax = { min: globalMin, max: globalMax, startIdx, endIdx };
     return { min: globalMin, max: globalMax };
-  }
-
-  function needsContinuousRendering(): boolean {
-    if (state.dataLoadStartTime > 0 && performance.now() - state.dataLoadStartTime < 2000) {
-      return true;
-    }
-
-    return (
-      state.viewportAnimation.active ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state) ||
-      state.revealProgress < 1
-    );
   }
 
   // Schedule a single render frame (wakes up idle loop)
@@ -5419,7 +6059,6 @@ export function createLineChartEngine(
     );
     legend.postLayoutIfChanged();
 
-    const wasRevealing = state.revealProgress < 1;
     const previousViewportXMin = state.viewport.xMin;
     const previousViewportXMax = state.viewport.xMax;
     updateViewportAnimation(state, timestamp);
@@ -5439,16 +6078,7 @@ export function createLineChartEngine(
       emitViewportSync(viewportRequestId);
     }
 
-    // Invalidate cache during animations (including grid fade animations)
-    if (
-      state.viewportAnimation.active ||
-      wasRevealing ||
-      state.revealProgress < 1 ||
-      state.yAnimation.active ||
-      hasActiveGridAnimations(state)
-    ) {
-      state.cacheValid = false;
-    }
+    if (hasActiveGridAnimations(state)) state.cacheValid = false;
 
     if (LINE_RENDER_BENCHMARK_ENABLED) {
       benchmarkPhaseStartedAt = recordBenchmarkPhase(
@@ -5478,12 +6108,12 @@ export function createLineChartEngine(
       benchmarkPhaseStartedAt = recordBenchmarkPhase(BENCHMARK_Y_BOUNDS, benchmarkPhaseStartedAt);
     }
 
-    state.ensureCache();
+    const redrawCache = state.ensureCache();
     if (LINE_RENDER_BENCHMARK_ENABLED) {
       benchmarkPhaseStartedAt = recordBenchmarkPhase(BENCHMARK_CACHE_PREP, benchmarkPhaseStartedAt);
     }
 
-    if (state.viewportChanged() || !state.cacheValid) {
+    if (redrawCache) {
       cacheRedrawnThisFrame = true;
       const renderDataSeries = getRenderData(startIdx, endIdx, state.chartWidth);
       if (LINE_RENDER_BENCHMARK_ENABLED) {
@@ -5741,7 +6371,10 @@ export function createLineChartEngine(
       state.isFirstRender = false;
     }
 
+    // A throttled final reveal can leave consumers waiting on an idle chart.
+    if (reportedPartialReveal && state.revealProgress === 1) stats.nextEmitAt = 0;
     if (shouldEmitStats(stats, timestamp)) {
+      reportedPartialReveal = state.revealProgress < 1;
       const visibleSeriesCount = getVisibleSeriesCount();
       callbacks.postMessage({
         type: "stats",
@@ -5788,8 +6421,7 @@ export function createLineChartEngine(
       return;
     }
 
-    // Continue loop only if animations are active or streaming data
-    if (needsContinuousRendering()) {
+    if (needsContinuousRendering(state)) {
       state.rafId = rendererScheduler.scheduleFrame(render);
     } else {
       state.rafId = null;
@@ -6092,6 +6724,15 @@ export function createLineChartEngine(
     if (!useStepPath && interpolation === "spline") {
       appendSplineLinePath(ctx, data, xRange, yRange);
     } else if (!useStepPath) {
+      // Overlapping caps would blend twice on a translucent stroke, so only an
+      // opaque line is split.
+      const pieceLength =
+        data.length >= DENSE_LINE_PIECE_MIN_POINTS &&
+        isOpaqueColor(color) &&
+        (ctx.globalAlpha ?? 1) >= 1
+          ? DENSE_LINE_PIECE_POINTS
+          : 0;
+      let pieceSegments = 0;
       forEachRenderPoint(data, (x, y) => {
         if (!Number.isFinite(y)) {
           needsMoveTo = true;
@@ -6107,6 +6748,12 @@ export function createLineChartEngine(
           needsMoveTo = false;
         } else {
           ctx.lineTo(screenX, screenY);
+          if (pieceLength > 0 && ++pieceSegments >= pieceLength) {
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(screenX, screenY);
+            pieceSegments = 0;
+          }
         }
       });
     } else {
@@ -7637,6 +8284,7 @@ export function createLineChartEngine(
       }
       if (type === "resize") {
         gradientCache.clear();
+        if (ssr && !dataX) return;
         render(performance.now());
       } else {
         scheduleRender();
@@ -7773,7 +8421,7 @@ export function createLineChartEngine(
       }
 
       case "setStatsConfig":
-        applyStatsConfigFromMessage(stats, data);
+        if (applyStatsConfigFromMessage(stats, data) && !ssr && dataLength > 0) scheduleRender();
         break;
 
       case "tooltipContent": {

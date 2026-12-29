@@ -76,6 +76,7 @@
         if (nextData && nextData !== appliedData) {
           instance.setData(nextData);
           appliedData = nextData;
+          appliedViewport = undefined;
         }
         if (nextAppearance && nextAppearance !== appliedAppearance) {
           instance.updateAppearance(nextAppearance);

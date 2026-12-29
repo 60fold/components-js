@@ -107,6 +107,7 @@ export const SixtyfoldStockChart = defineComponent({
           if (props.data && props.data !== appliedData) {
             instance.setData(props.data);
             appliedData = props.data;
+            appliedViewport = undefined;
           }
           if (props.appearance && props.appearance !== appliedAppearance) {
             instance.updateAppearance(props.appearance);
