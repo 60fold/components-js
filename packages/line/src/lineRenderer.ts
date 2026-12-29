@@ -8418,7 +8418,7 @@ export function createLineChartEngine(
       }
 
       case "setStatsConfig":
-        applyStatsConfigFromMessage(stats, data);
+        if (applyStatsConfigFromMessage(stats, data) && !ssr && dataLength > 0) scheduleRender();
         break;
 
       case "tooltipContent": {

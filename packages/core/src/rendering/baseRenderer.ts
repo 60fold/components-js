@@ -201,14 +201,15 @@ export function createStatsState(): StatsState {
   };
 }
 
-/** Apply partial stats config message.
+/** Apply partial stats config and report when a new subscriber needs an initial frame.
  * - `enabled` omitted: keep previous enabled state
  * - `intervalMs` omitted/invalid: keep previous interval
  */
 export function applyStatsConfigFromMessage(
   stats: StatsState,
   data: Record<string, unknown>,
-): void {
+): boolean {
+  const wasEnabled = stats.enabled;
   let changed = false;
   if (Object.prototype.hasOwnProperty.call(data, "enabled")) {
     stats.enabled = Boolean(data.enabled);
@@ -228,6 +229,7 @@ export function applyStatsConfigFromMessage(
     // Allow immediate emission after config changes (or disable takes effect immediately).
     stats.nextEmitAt = 0;
   }
+  return !wasEnabled && stats.enabled;
 }
 
 export function shouldEmitStats(stats: StatsState, timestamp: number): boolean {

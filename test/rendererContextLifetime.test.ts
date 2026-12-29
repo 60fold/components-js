@@ -82,7 +82,8 @@ describe("renderer primary context lifetime", () => {
   it.each(cases)(
     "$name sleeps while waiting for data and after a static paint",
     ({ create, data }) => {
-      const { engine } = create({ postMessage() {} }, (w, h) => createCanvasRecorder(w, h).canvas);
+      const postMessage = vi.fn();
+      const { engine } = create({ postMessage }, (w, h) => createCanvasRecorder(w, h).canvas);
       engine.handleMessage("init", {
         canvas: createCanvasRecorder(800, 600).canvas,
         dpr: 1,
@@ -93,6 +94,13 @@ describe("renderer primary context lifetime", () => {
       expect(vi.getTimerCount()).toBe(0);
       engine.handleMessage("setData", data);
       vi.advanceTimersByTime(200);
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(3000);
+      postMessage.mockClear();
+      engine.handleMessage("setStatsConfig", { enabled: true });
+      vi.advanceTimersByTime(100);
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "stats" }));
+      engine.handleMessage("setStatsConfig", { enabled: true });
       expect(vi.getTimerCount()).toBe(0);
       engine.handleMessage("stop", {});
     },
