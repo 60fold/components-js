@@ -62,6 +62,17 @@ async function productionFilesBelow(directory) {
 
 for (const file of await productionFilesBelow(dist)) {
   const source = await readFile(file, "utf8");
+  if (file.endsWith(".js.map")) {
+    const { sources, sourcesContent } = JSON.parse(source);
+    for (const [index, name] of sources.entries()) {
+      if (
+        sourcesContent?.[index] == null &&
+        !/^virtual:@sixtyfold\/(?:line\/src|core\/dist)\//u.test(name)
+      ) {
+        throw new Error(`Line source map references an unpackaged file: ${name}`);
+      }
+    }
+  }
   for (const marker of forbidden) {
     if (source.includes(marker)) {
       throw new Error(

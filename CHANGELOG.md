@@ -51,6 +51,8 @@ Changes since 1.0.3. No changes to public API signatures.
 - Adjust the Line package and browser-runtime gzip budgets for the additional
   streaming and presentation logic.
 - Refresh the local MCP catalog and clarify the ordered X input expected by Line.
+- Give omitted Line source files stable names in production source maps so
+  Vite consumers no longer report missing files from the build workspace.
 - Allow up to six minutes for a published package to appear in the registry
   before the release workflow fails. The workflow never retries publication.
 
