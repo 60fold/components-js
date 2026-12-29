@@ -144,7 +144,8 @@ export function aggregateLevel(
   let bucketHigh = access.getHigh(source, startIndex);
   let bucketLow = access.getLow(source, startIndex);
   let bucketClose = access.getClose(source, startIndex);
-  let bucketVolume = access.getVolume(source, startIndex) || 0;
+  const firstVolume = access.getVolume(source, startIndex);
+  let bucketVolume = Number.isFinite(firstVolume) ? firstVolume : 0;
   let bucketEndTimestamp = access.getTimestamp(source, startIndex);
   let bucketMarketStart = access.getX(source, startIndex);
   let bucketMarketEnd = bucketMarketStart;
@@ -192,7 +193,7 @@ export function aggregateLevel(
         bucketHigh = currentHigh;
         bucketLow = currentLow;
         bucketClose = currentClose;
-        bucketVolume = currentVolume || 0;
+        bucketVolume = Number.isFinite(currentVolume) ? currentVolume : 0;
         bucketEndTimestamp = currentTimestamp;
         hasValidData = true;
       } else {
@@ -211,7 +212,7 @@ export function aggregateLevel(
       if (currentHigh > bucketHigh) bucketHigh = currentHigh;
       if (currentLow < bucketLow) bucketLow = currentLow;
       bucketClose = currentClose;
-      bucketVolume += currentVolume || 0;
+      if (Number.isFinite(currentVolume)) bucketVolume += currentVolume;
       bucketEndTimestamp = currentTimestamp;
       bucketMarketEnd = access.getX(source, index);
     }

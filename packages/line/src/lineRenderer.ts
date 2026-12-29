@@ -1953,6 +1953,7 @@ export function createLineChartEngine(
     streamingBoundsIndex = null;
     writeIndex = 0;
     bufferFull = false;
+    totalPointsReceived = 0;
     previousDataLength = 0;
     state.dataLoadStartTime = performance.now();
     state.isFirstRender = true;

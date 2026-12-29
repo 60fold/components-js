@@ -119,6 +119,22 @@ describe("line streaming LOD reset", () => {
     },
   );
 
+  it("clears streaming counters when replacing a full ring with static data", () => {
+    const harness = createHarness();
+    harness.engine.handleMessage("initRingBuffer", { maxPoints: 128, seriesCount: 1 });
+    append(harness.engine, 0, 200);
+    harness.engine.handleMessage("setData", {
+      x: new Float64Array([1, 2]),
+      series: [new Float64Array([10, 20])],
+    });
+    expect(harness.readStats()).toMatchObject({
+      totalPoints: 2,
+      ringBuffer: false,
+      totalReceived: 0,
+      bufferUsage: 0,
+    });
+  });
+
   it("cancels a pending streaming rebuild when the replacement ring is empty", () => {
     const harness = createHarness();
     harness.engine.handleMessage("initRingBuffer", { maxPoints: 256, seriesCount: 1 });

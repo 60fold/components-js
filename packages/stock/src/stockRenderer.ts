@@ -729,6 +729,7 @@ export function createStockChartEngine(
     streamingBounds = null;
     writeIndex = 0;
     bufferFull = false;
+    totalCandlesReceived = 0;
     previousDataLength = 0;
     state.dataLoadStartTime = performance.now();
     state.isFirstRender = true;
@@ -2673,21 +2674,19 @@ export function createStockChartEngine(
 
       case "addCandleBatches": {
         let lastTimestamp = dataLength > 0 ? getRawTimestamp(dataLength - 1) : null;
+        let lastNonempty = -1;
         // A malformed later chunk must not partially install earlier chunks.
-        for (const batch of data.batches) {
+        for (const [index, batch] of data.batches.entries()) {
           lastTimestamp = validateCandleAppend(
             batch.timestamp,
             [batch.open, batch.high, batch.low, batch.close, batch.volume],
             lastTimestamp,
           );
+          if (batch.timestamp.length > 0) lastNonempty = index;
         }
-        if (
-          dataLength === 0 &&
-          data.batches.some((batch: Record<string, any>) => batch.timestamp.length > 0)
-        ) {
-          deferInitialRenderUntilLODReady = true;
-        }
-        for (let index = 0; index < data.batches.length; index++) {
+        if (lastNonempty < 0) break;
+        if (dataLength === 0) deferInitialRenderUntilLODReady = true;
+        for (let index = 0; index <= lastNonempty; index++) {
           const batch = data.batches[index];
           addCandles(
             batch.timestamp,
@@ -2696,7 +2695,7 @@ export function createStockChartEngine(
             batch.low,
             batch.close,
             batch.volume,
-            index < data.batches.length - 1,
+            index < lastNonempty,
             true,
           );
         }

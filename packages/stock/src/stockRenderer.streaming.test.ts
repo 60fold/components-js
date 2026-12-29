@@ -284,6 +284,18 @@ describe("stock renderer streaming LOD lifecycle", () => {
     });
   }
 
+  it("finishes the initial renderer load when the last chunk is empty", () => {
+    const harness = createHarness();
+    harness.engine.handleMessage("addCandleBatches", {
+      batches: [candles(0, 0), candles(0, 1200), candles(1200, 0)],
+      initialTimeRange: "ALL",
+    });
+    vi.advanceTimersByTime(200);
+    expect(harness.reportError).not.toHaveBeenCalled();
+    expect(harness.stats().at(-1)).toMatchObject({ totalCandles: 1200, lodReady: true });
+    expect(harness.drawImage).toHaveBeenCalled();
+  });
+
   it("updates only touched price blocks when evicting old highs and lows", () => {
     const capacity = 32_771;
     const { engine } = createHarness(capacity);
@@ -333,7 +345,7 @@ describe("stock renderer streaming LOD lifecycle", () => {
     const completed = harness.stats().filter((stats) => stats.lodReady);
     expect(completed.length).toBeGreaterThan(0);
     for (const stats of completed) {
-      expect(stats.totalCandles).toBe(1200);
+      expect(stats).toMatchObject({ totalCandles: 1200, ringBuffer: false, totalReceived: 0 });
       expect(stats.dataBounds.xMin).toBe(replacement.timestamp[0]);
       expect(stats.dataBounds.xMax).toBe(replacement.timestamp[1199]);
     }
