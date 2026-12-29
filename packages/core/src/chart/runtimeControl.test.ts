@@ -333,6 +333,30 @@ describe("Runtime Control API", () => {
   });
 
   describe("initialize() lifecycle", () => {
+    it.each(["transfer", "post"])("cleans up after a synchronous %s failure", (stage) => {
+      vi.useFakeTimers();
+      try {
+        const canvas = createCanvas();
+        const { worker } = createWorkerStub();
+        const error = new DOMException("Canvas unavailable", "InvalidStateError");
+        const fail = () => {
+          throw error;
+        };
+        if (stage === "transfer") canvas.transferControlToOffscreen = fail;
+        else worker.postMessage = fail;
+        const regions = () =>
+          document.querySelectorAll("[data-sixtyfold-keyboard-announcements]").length;
+        const before = regions();
+        expect(() => new TestChart(canvas, worker, {}, 0, stage === "transfer")).toThrow(error);
+        expect(worker.terminate).toHaveBeenCalledOnce();
+        expect(regions()).toBe(before);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    });
+
     it("rejects and tears down when the renderer never becomes ready", async () => {
       vi.useFakeTimers();
       try {

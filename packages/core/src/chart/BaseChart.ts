@@ -1130,7 +1130,6 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     this.workerTransferEnabled =
       useOffscreen && typeof canvas.transferControlToOffscreen === "function";
     this.allowsDomImageOverlaySources = !this.workerTransferEnabled;
-    this.ensureKeyboardAnnouncementRegion();
 
     // Axis visibility (from new consolidated axis config)
     const defaultLeftAxis = extraConfig.defaultLeftAxis as boolean | undefined;
@@ -1163,26 +1162,6 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     // Consumers may choose not to await initialize(); keep lifecycle rejection
     // deterministic without creating an unhandled-rejection side channel.
     void this.readyPromise.catch(() => {});
-
-    this.worker = rendererFactory();
-    this.worker.onmessage = this.handleWorkerMessage.bind(this);
-    this.worker.onerror = this.handleRendererError;
-    this.worker.onmessageerror = this.handleRendererMessageError;
-    this.startRendererInitializationWatchdog();
-
-    let initCanvas: HTMLCanvasElement | OffscreenCanvas = canvas;
-    const transferList: Transferable[] = [];
-    const transferSet = new Set<Transferable>();
-    const addTransferable = (value: Transferable): void => {
-      if (transferSet.has(value)) return;
-      transferSet.add(value);
-      transferList.push(value);
-    };
-    if (this.workerTransferEnabled) {
-      const offscreen = canvas.transferControlToOffscreen();
-      initCanvas = offscreen;
-      addTransferable(offscreen);
-    }
 
     // Both renderer transports clone caller-supplied ImageBitmaps. Mark the
     // receiver's clone as renderer-owned without consuming the public handle.
@@ -1225,15 +1204,28 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       ...extraConfig,
     });
 
-    this.worker.postMessage(
-      {
-        type: "init",
-        canvas: initCanvas,
-        dpr: window.devicePixelRatio || 1,
-        config: rendererConfig,
-      },
-      transferList.length ? transferList : undefined,
-    );
+    this.worker = rendererFactory();
+    this.worker.onmessage = this.handleWorkerMessage.bind(this);
+    this.worker.onerror = this.handleRendererError;
+    this.worker.onmessageerror = this.handleRendererMessageError;
+    try {
+      const offscreen = this.workerTransferEnabled ? canvas.transferControlToOffscreen() : null;
+      this.worker.postMessage(
+        {
+          type: "init",
+          canvas: offscreen ?? canvas,
+          dpr: window.devicePixelRatio || 1,
+          config: rendererConfig,
+        },
+        offscreen ? [offscreen] : undefined,
+      );
+    } catch (error) {
+      this.worker.terminate();
+      throw error;
+    }
+    if (this.destroyed) return;
+    this.startRendererInitializationWatchdog();
+    this.ensureKeyboardAnnouncementRegion();
 
     if (hasDeferredImages && options.overlay) {
       this.resolveOverlayWithoutUnhandledRejection(options.overlay);
