@@ -992,19 +992,18 @@ export function createStockChartEngine(
     // Build into a private hierarchy. The active hierarchy remains renderable
     // until the replacement is complete, so a streaming append never falls
     // back through raw/intermediate levels while the async rebuild advances.
-    // Freeze the source length and indexing, not the live ring's write index.
-    // A growing prefix can stay borrowed until its first eviction; a full ring
-    // needs a logical-order snapshot immediately. Synchronous SSR can read the
-    // live ring directly. None of these sources enters the active LODs.
+    // Only rotated rings need an immediate copy. Borrow a contiguous prefix
+    // until the first eviction, including when it exactly fills the ring.
     const source: AggregatedLevel = {
       ...createRawLevel(),
       rawSource: ssr,
       ...(dataMarketX ? { marketX: dataMarketX } : {}),
     };
+    const snapshot = !ssr && ringBufferMode && bufferFull && writeIndex !== 0;
     const build: LODBuild = {
       generation,
-      source: !ssr && ringBufferMode && bufferFull ? copyLODSource(source, writeIndex) : source,
-      borrowedPrefix: !ssr && ringBufferMode && !bufferFull,
+      source: snapshot ? copyLODSource(source, writeIndex) : source,
+      borrowedPrefix: !ssr && ringBufferMode && !snapshot,
       levels: [],
     };
     activeLODBuild = build;
@@ -1046,7 +1045,7 @@ export function createStockChartEngine(
     build.levels.push(aggregateLevel(source, level, levelAccess, timeScale === "market"));
 
     // Build next level
-    if (sync) {
+    if (sync || levelIdx + 1 === STOCK_AGGREGATION_LEVELS.length) {
       buildAggregatedLevel(levelIdx + 1, true, build);
     } else {
       lodBuildTimer = rendererScheduler.scheduleTask(() => {

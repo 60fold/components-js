@@ -221,6 +221,19 @@ describe("stock renderer streaming LOD lifecycle", () => {
   );
 
   for (const timeScale of ["continuous", "market"] as const) {
+    it("borrows a full aligned ring until the first eviction in " + timeScale + " time", () => {
+      const harness = createHarness(1100, timeScale);
+      const expected = expectedAggregations(0, 1100, timeScale === "market");
+      const levels = recordAggregations();
+      const reducer = vi.mocked(aggregation.aggregateLevel);
+      append(harness.engine, 0, 1100, true);
+      const borrowed = reducer.mock.calls[0]![0];
+      append(harness.engine, 1100);
+      expect(borrowed.timestamp[0]).toBe(START + 1100 * MINUTE);
+      vi.advanceTimersByTime(100);
+      expect(levels.slice(0, expected.length)).toEqual(expected);
+    });
+
     it.each([
       { description: "reaches capacity, then evicts a candle", firstAppend: 4, secondAppend: 1 },
       { description: "crosses its first wrap in one batch", firstAppend: 8, secondAppend: 0 },
