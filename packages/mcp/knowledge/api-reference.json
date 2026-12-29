@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceHash": "dac0d5aa9029001b8fa88367bbbd73246cb67390135d9c54ceabf9385812dcb9",
+  "sourceHash": "c00b5fb0841600c2ae22dc6f9c883a4c12c7af45deb4036969a3b5966542cdf9",
   "packages": [
     {
       "name": "@sixtyfold/angular",
@@ -12562,7 +12562,7 @@
                   "name": "animated",
                   "kind": "property",
                   "optional": true,
-                  "description": "Initial reveal setting (default: false). Leave disabled for complete static output because an SSR render does not advance animation frames.",
+                  "description": "Accepted for browser option compatibility. SSR always renders the complete frame.",
                   "signature": "animated: boolean"
                 },
                 {
@@ -12690,7 +12690,7 @@
                   "name": "animated",
                   "kind": "property",
                   "optional": true,
-                  "description": "Initial reveal setting (default: false). Leave disabled for complete static output because an SSR render does not advance animation frames.",
+                  "description": "Accepted for browser option compatibility. SSR always renders the complete frame.",
                   "signature": "animated: boolean"
                 },
                 {
@@ -12860,7 +12860,7 @@
                   "name": "animated",
                   "kind": "property",
                   "optional": true,
-                  "description": "Initial reveal setting (default: false). Leave disabled for complete static output because an SSR render does not advance animation frames.",
+                  "description": "Accepted for browser option compatibility. SSR always renders the complete frame.",
                   "signature": "animated: boolean"
                 },
                 {
