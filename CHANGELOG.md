@@ -20,6 +20,8 @@ Changes since 1.0.3. No changes to public API signatures.
   empty CSV input, whitespace-only rows, and empty batches correctly.
 - Prevent stale overlay downloads from overwriting newer appearance settings.
   Clean up failed worker initialization and handle falsy renderer errors.
+- Clear old plot and overlay pixels when using translucent backgrounds or
+  images that leave part of the canvas uncovered.
 - Render a complete static chart in SSR even when animation is requested.
 
 ### Performance

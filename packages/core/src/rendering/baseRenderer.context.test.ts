@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   get2dContext,
   handleBaseMessage,
+  replaceChartBackground,
   updateRevealAnimation,
   WorkerState,
 } from "./baseRenderer";
 
 function createTransferredCanvas() {
   const setTransform = vi.fn();
-  const context = { setTransform } as unknown as CanvasRenderingContext2D;
+  const context = { setTransform, clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
   const getContext = vi.fn(() => {
     if (getContext.mock.calls.length > 1) {
       throw new DOMException(
@@ -106,6 +107,26 @@ describe("primary canvas context lifetime", () => {
     expect(state.viewportAnimation.active).toBe(false);
     expect(state.yAnimation.active).toBe(false);
     expect(state.revealProgress).toBe(1);
+  });
+
+  it("clears uncovered pixels on every display frame but preserves a reusable plot", () => {
+    const { state, context } = createInitializedState();
+    const cache = createTransferredCanvas();
+    state.createCanvas = () => cache.canvas;
+    state.updateDimensions();
+    const gradient = { type: "gradient", direction: "vertical" } as const;
+    replaceChartBackground(state, { ...gradient, colors: ["#fff", "#000"] });
+    expect(state.ensureCache()).toBe(true);
+    expect(context.clearRect).not.toHaveBeenCalled();
+    expect(cache.context.clearRect).not.toHaveBeenCalled();
+
+    replaceChartBackground(state, { ...gradient, colors: ["#fff", "#0000"] });
+    expect(state.ensureCache()).toBe(true);
+    state.saveViewport();
+    state.cacheValid = true;
+    expect(state.ensureCache()).toBe(false);
+    expect(context.clearRect).toHaveBeenCalledTimes(2);
+    expect(cache.context.clearRect).toHaveBeenCalledExactlyOnceWith(0, 0, 665, 290.5);
   });
 
   it("rebuilds a fresh plot cache without reacquiring the primary context", () => {

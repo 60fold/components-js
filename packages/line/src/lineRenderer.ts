@@ -6107,12 +6107,12 @@ export function createLineChartEngine(
       benchmarkPhaseStartedAt = recordBenchmarkPhase(BENCHMARK_Y_BOUNDS, benchmarkPhaseStartedAt);
     }
 
-    state.ensureCache();
+    const redrawCache = state.ensureCache();
     if (LINE_RENDER_BENCHMARK_ENABLED) {
       benchmarkPhaseStartedAt = recordBenchmarkPhase(BENCHMARK_CACHE_PREP, benchmarkPhaseStartedAt);
     }
 
-    if (state.viewportChanged() || !state.cacheValid) {
+    if (redrawCache) {
       cacheRedrawnThisFrame = true;
       const renderDataSeries = getRenderData(startIdx, endIdx, state.chartWidth);
       if (LINE_RENDER_BENCHMARK_ENABLED) {

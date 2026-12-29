@@ -293,7 +293,13 @@ for (const renderMode of ["main", "worker"] as const) {
       afterFirst: { width: 8, height: 8 },
       afterSecond: { width: 8, height: 8 },
     });
-    await expectCanvasCornerColor(page, [255, 0, 170]);
+    await expectCanvasPixelColor(page, 2, 2, [255, 0, 170]);
+    await page.locator("#chart").evaluate((canvas) => {
+      canvas.style.backgroundColor = "#000";
+      globalThis.__rendererSafetyChart!.updateAppearance({ chartBackground: "rgba(0,255,0,0.5)" });
+    });
+    // Half-strength green over black must have no trace of the replaced bitmap.
+    await expectCanvasPixelColor(page, 2, 2, [0, 128, 0]);
     await destroyChart(page);
   });
 
@@ -1133,23 +1139,6 @@ async function expectCanvasToContainChart(page: Page): Promise<void> {
     expect(metrics.bucketCount, message).toBeGreaterThan(24);
     expect(metrics.luminanceRange, message).toBeGreaterThan(80);
   }).toPass({ timeout: 10_000 });
-}
-
-async function expectCanvasCornerColor(
-  page: Page,
-  expected: readonly [number, number, number],
-): Promise<void> {
-  await expect
-    .poll(async () => {
-      const screenshot = await page.locator("#chart").screenshot();
-      const image = await loadImage(screenshot);
-      const canvas = createCanvas(image.width, image.height);
-      const context = canvas.getContext("2d");
-      context.drawImage(image, 0, 0);
-      const pixel = context.getImageData(2, 2, 1, 1).data;
-      return expected.every((channel, index) => Math.abs(pixel[index] - channel) <= 3);
-    })
-    .toBe(true);
 }
 
 async function expectCanvasPixelColor(

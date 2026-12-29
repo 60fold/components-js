@@ -34,6 +34,7 @@ import {
 } from "../chart/chartUtils.js";
 import type { TimeFormatOptions } from "../chart/chartUtils.js";
 import { formatDateTime } from "../chart/dateTimeFormat.js";
+import { isOpaqueColor } from "./colorCache.js";
 import type { UnitOptions, TextDirection, TextAlign } from "../types/units.js";
 import { formatValue } from "../types/units.js";
 import type {
@@ -609,6 +610,7 @@ export class WorkerState {
 
   // Background customization
   chartBackground: string | GradientOptions | ImageOptions = COLORS.background;
+  opaqueBackground = true;
 
   // Range selector style
   rangeBorderRadius = 4;
@@ -722,8 +724,9 @@ export class WorkerState {
     );
   }
 
-  ensureCache(): void {
-    if (!this.canvas) return;
+  /** Prepare both surfaces and report whether the cached plot needs redrawing. */
+  ensureCache(): boolean {
+    if (!this.canvas) return false;
 
     if (
       !this.cacheCanvas ||
@@ -735,6 +738,13 @@ export class WorkerState {
       this.cacheCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       this.cacheValid = false;
     }
+    const redraw = !this.cacheValid || this.viewportChanged();
+    // Translucent fills and contained images can expose old plot and overlay pixels.
+    if (!this.opaqueBackground) {
+      this.ctx?.clearRect(0, 0, this.width, this.height);
+      if (redraw) this.cacheCtx!.clearRect(0, 0, this.width, this.height);
+    }
+    return redraw;
   }
 
   saveViewport(): void {
@@ -843,6 +853,12 @@ export function replaceChartBackground(state: WorkerState, background: Backgroun
     releaseOwnedImageBitmap(state, previous.image);
   }
   state.chartBackground = background;
+  state.opaqueBackground =
+    typeof background === "string"
+      ? isOpaqueColor(background)
+      : background.type === "gradient" &&
+        background.colors[0] !== undefined &&
+        background.colors.every((color) => typeof color === "string" && isOpaqueColor(color));
 }
 
 function retainOwnedImageBitmap(state: WorkerState, image: object): void {
@@ -859,7 +875,8 @@ function releaseOwnedImageBitmap(state: WorkerState, image: object): void {
   (image as { close?: () => void }).close?.();
 }
 
-export { colorCache, getCachedRgba, isOpaqueColor, normalizeColor } from "./colorCache.js";
+export { colorCache, getCachedRgba, normalizeColor } from "./colorCache.js";
+export { isOpaqueColor };
 
 // Reused because drawGrid is not reentrant and runs on every frame.
 const gridScratchXValues = new Set<number>();

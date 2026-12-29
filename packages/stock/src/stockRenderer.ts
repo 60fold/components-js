@@ -1252,9 +1252,7 @@ export function createStockChartEngine(
       setYViewport(state, nextY.min, nextY.max, timestamp);
     }
 
-    state.ensureCache();
-
-    if (state.viewportChanged() || !state.cacheValid) {
+    if (state.ensureCache()) {
       if (timeScale === "market") {
         marketTimeRange =
           marketXToTimestamp(state.viewport.xMax) - marketXToTimestamp(state.viewport.xMin);
