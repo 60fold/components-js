@@ -744,7 +744,7 @@ export function generateIntegrationForVersion(
     );
   } else {
     notes.push(
-      "Line streaming requires finite timestamps and one value per configured series. addVectors validates aligned Float64Array columns before flushing queued scalar samples or transferring buffers. addVector snapshots its values, so callers may reuse the input array.",
+      "Supply Line X values in ascending order, including across streaming batches. Line streaming requires finite timestamps and one value per configured series. addVectors validates aligned Float64Array columns before flushing queued scalar samples or transferring buffers. addVector snapshots its values, so callers may reuse the input array.",
     );
   }
   if (dataShape) {
