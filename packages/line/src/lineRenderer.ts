@@ -7,8 +7,8 @@ import type {
   RenderContext2D,
 } from "@sixtyfold/core/internal/renderer";
 import type { LineSeriesData } from "@sixtyfold/core/data/seriesTypes";
-import { StreamingBoundsIndex } from "./engine/streamingBounds.js";
 import {
+  StreamingBoundsIndex,
   WorkerState,
   drawGrid,
   drawAxes,

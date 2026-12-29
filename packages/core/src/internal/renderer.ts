@@ -68,6 +68,7 @@ export type {
 } from "../rendering/baseRenderer.js";
 
 export { createRendererScheduler } from "../rendering/rendererScheduler.js";
+export { StreamingBoundsIndex } from "../rendering/streamingBounds.js";
 export {
   deserializeRendererError,
   serializeRendererError,

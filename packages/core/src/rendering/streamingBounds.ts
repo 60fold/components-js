@@ -1,8 +1,10 @@
 const BLOCK_SIZE = 256;
 
+type BoundsSource = readonly Float64Array[] | { low: Float64Array; high: Float64Array };
+
 /** Exact all-series extrema over retained physical ring slots. @internal */
 export class StreamingBoundsIndex {
-  declare private readonly series: readonly Float64Array[];
+  declare private readonly series: BoundsSource;
   declare private readonly stackedSeries: readonly boolean[];
   declare private readonly blockCount: number;
   declare private readonly treeBase: number;
@@ -12,11 +14,7 @@ export class StreamingBoundsIndex {
   declare private readonly dirtyBlockIndices: Uint32Array;
   private dirtyBlockCount = 0;
 
-  constructor(
-    series: readonly Float64Array[],
-    capacity: number,
-    stackedSeries: readonly boolean[],
-  ) {
+  constructor(series: BoundsSource, capacity: number, stackedSeries: readonly boolean[] = []) {
     this.series = series;
     this.stackedSeries = stackedSeries;
     this.blockCount = Math.ceil(capacity / BLOCK_SIZE);
@@ -81,26 +79,36 @@ export class StreamingBoundsIndex {
     const end = Math.min(start + BLOCK_SIZE, populatedLength);
     let min = Infinity;
     let max = -Infinity;
-    for (let physicalIndex = start; physicalIndex < end; physicalIndex++) {
-      let positiveStack = 0;
-      let negativeStack = 0;
-      let hasStackValue = false;
-      for (let s = 0; s < this.series.length; s++) {
-        const value = this.series[s][physicalIndex];
-        if (!Number.isFinite(value)) continue;
-        if (value < min) min = value;
-        if (value > max) max = value;
-        if (this.stackedSeries[s]) {
-          hasStackValue = true;
-          if (value >= 0) positiveStack += value;
-          else negativeStack += value;
-        }
+    const series = this.series;
+    if ("low" in series) {
+      for (let i = start; i < end; i++) {
+        const low = series.low[i];
+        const high = series.high[i];
+        if (Number.isFinite(low) && low < min) min = low;
+        if (Number.isFinite(high) && high > max) max = high;
       }
-      if (hasStackValue) {
-        // Finite inputs can overflow their signed sums. Keep those infinities
-        // for the renderer's existing final bounds normalization.
-        if (negativeStack < min) min = negativeStack;
-        if (positiveStack > max) max = positiveStack;
+    } else {
+      for (let physicalIndex = start; physicalIndex < end; physicalIndex++) {
+        let positiveStack = 0;
+        let negativeStack = 0;
+        let hasStackValue = false;
+        for (let s = 0; s < series.length; s++) {
+          const value = series[s][physicalIndex];
+          if (!Number.isFinite(value)) continue;
+          if (value < min) min = value;
+          if (value > max) max = value;
+          if (this.stackedSeries[s]) {
+            hasStackValue = true;
+            if (value >= 0) positiveStack += value;
+            else negativeStack += value;
+          }
+        }
+        if (hasStackValue) {
+          // Finite inputs can overflow their signed sums. Keep those infinities
+          // for the renderer's existing final bounds normalization.
+          if (negativeStack < min) min = negativeStack;
+          if (positiveStack > max) max = positiveStack;
+        }
       }
     }
     const leaf = this.treeBase + block;

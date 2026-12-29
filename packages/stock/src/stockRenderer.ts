@@ -7,6 +7,7 @@ import type {
   RenderContext2D,
 } from "@sixtyfold/core/internal/renderer";
 import {
+  StreamingBoundsIndex,
   WorkerState,
   drawGrid,
   drawAxes,
@@ -236,6 +237,7 @@ export function createStockChartEngine(
 
   // Ring buffer state for streaming
   let ringBufferMode = false;
+  let streamingBounds: StreamingBoundsIndex | null = null;
   let ringBufferMaxCandles = 1_000_000;
   let writeIndex = 0;
   let bufferFull = false;
@@ -304,6 +306,7 @@ export function createStockChartEngine(
     cancelLODWork();
     deferInitialRenderUntilLODReady = false;
     ringBufferMode = false;
+    streamingBounds = null;
     state.dataLoadStartTime = 0;
     state.viewportAnimation.active = false;
     state.yAnimation.active = false;
@@ -723,6 +726,7 @@ export function createStockChartEngine(
     state.yAnimation.active = false;
     pendingViewportRequestId = undefined;
     ringBufferMode = false;
+    streamingBounds = null;
     writeIndex = 0;
     bufferFull = false;
     previousDataLength = 0;
@@ -803,6 +807,7 @@ export function createStockChartEngine(
     dataLow = new Float64Array(maxCandles);
     dataClose = new Float64Array(maxCandles);
     dataVolume = new Float64Array(maxCandles);
+    streamingBounds = new StreamingBoundsIndex({ low: dataLow, high: dataHigh }, maxCandles);
     dataMarketX = timeScale === "market" ? new Float64Array(maxCandles) : null;
     marketDayStarts = [];
     marketDayStartsDirty = false;
@@ -837,7 +842,7 @@ export function createStockChartEngine(
     deferLODRebuild = false,
     deferViewportSync = false,
   ) {
-    if (!dataTimestamp || !ringBufferMode) return;
+    if (!dataTimestamp || !streamingBounds) return;
 
     const count = timestamps.length;
     if (count === 0) {
@@ -890,6 +895,7 @@ export function createStockChartEngine(
       dataLow![writeIndex] = lows[i];
       dataClose![writeIndex] = closes[i];
       dataVolume![writeIndex] = volumes[i];
+      streamingBounds.markDirty(writeIndex);
       appendIndicatorValues(writeIndex, overwritten);
 
       const latestPhysicalIndex = writeIndex;
@@ -924,22 +930,12 @@ export function createStockChartEngine(
   }
 
   function recalculateBounds(emitSync = true) {
-    if (!dataTimestamp || dataLength === 0) return;
+    if (!dataTimestamp || !streamingBounds || dataLength === 0) return;
 
     const previousBounds = state.dataBounds;
     const previousViewport = state.viewport;
 
-    let yMin = Infinity;
-    let yMax = -Infinity;
-    for (let i = 0; i < dataLength; i++) {
-      const idx = rawLogicalToPhysicalIndex(i);
-      const lo = dataLow![idx];
-      const hi = dataHigh![idx];
-      // Skip non-finite values (matches setData); an unguarded ±Infinity from a
-      // single bad streamed candle would otherwise wipe out the whole price scale.
-      if (Number.isFinite(lo) && lo < yMin) yMin = lo;
-      if (Number.isFinite(hi) && hi > yMax) yMax = hi;
-    }
+    streamingBounds.flush(dataLength);
 
     // Shared normalization (NaN fallback + degenerate-span expansion).
     const bounds = normalizeBounds(
@@ -947,8 +943,8 @@ export function createStockChartEngine(
       timeScale === "market"
         ? getRawMarketX(dataLength - 1)
         : dataTimestamp[rawLogicalToPhysicalIndex(dataLength - 1)],
-      yMin,
-      yMax,
+      streamingBounds.min,
+      streamingBounds.max,
       minRange,
     );
     state.dataBounds = bounds;

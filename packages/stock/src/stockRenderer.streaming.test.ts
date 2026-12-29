@@ -284,6 +284,40 @@ describe("stock renderer streaming LOD lifecycle", () => {
     });
   }
 
+  it("updates only touched price blocks when evicting old highs and lows", () => {
+    const capacity = 32_771;
+    const { engine } = createHarness(capacity);
+    const seed = candles(0, capacity);
+    seed.low[0] = -500;
+    seed.high[1] = 900;
+    engine.handleMessage("addCandleBatches", { batches: [seed] });
+    vi.advanceTimersByTime(200);
+    const state = getStockEngineState(engine);
+    expect(state.dataBounds).toMatchObject({ yMin: -500, yMax: 900 });
+
+    const finite = vi.spyOn(Number, "isFinite");
+    append(engine, capacity);
+    const checks = finite.mock.calls.length;
+    finite.mockRestore();
+    expect(checks).toBeLessThan(2_000);
+    expect(state.dataBounds).toMatchObject({ yMin: 97, yMax: 900 });
+    append(engine, capacity + 1);
+    expect(state.dataBounds).toMatchObject({ yMin: 97, yMax: 142 });
+  });
+
+  it("keeps the low and high columns independent across an oversized append", () => {
+    const { engine } = createHarness(257);
+    const seed = candles(0, 800);
+    seed.low[542] = -500;
+    seed.high[542] = 900;
+    seed.low[543] = NaN;
+    seed.high[543] = -10;
+    seed.low[799] = 1000;
+    seed.high[799] = Infinity;
+    engine.handleMessage("addCandleBatches", { batches: [seed] });
+    expect(getStockEngineState(engine).dataBounds).toMatchObject({ yMin: 97, yMax: 142 });
+  });
+
   it("does not publish an interrupted streaming build after setData replaces it", () => {
     const harness = createHarness();
     const levels = recordAggregations();
