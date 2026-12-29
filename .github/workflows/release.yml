@@ -211,9 +211,14 @@ jobs:
             pnpm --filter "@sixtyfold/${RELEASE_PACKAGE}" run build
           fi
 
+          notes="docs/releases/${RELEASE_VERSION}.md"
           for directory in "${packages[@]}"; do
             package_dir="packages/${directory}"
             if [ "${directory}" = "angular" ]; then package_dir="${package_dir}/dist"; fi
+            if [ -s "${notes}" ]; then
+              printf '\n' >> "${package_dir}/README.md"
+              cat "${notes}" >> "${package_dir}/README.md"
+            fi
             pnpm --dir "${package_dir}" pack --pack-destination "${pack_dir}"
           done
 
@@ -434,6 +439,7 @@ jobs:
           else
             packages=("${RELEASE_PACKAGE}")
           fi
+          notes="docs/releases/${RELEASE_VERSION}.md"
           for directory in "${packages[@]}"; do
             tag="${directory}-v${RELEASE_VERSION}"
             if gh release view "${tag}" >/dev/null 2>&1; then
@@ -448,8 +454,12 @@ jobs:
               "${tag}"
               --target "${RELEASE_SOURCE_COMMIT}"
               --title "@sixtyfold/${directory} ${RELEASE_VERSION}"
-              --generate-notes
             )
+            if [ -s "${notes}" ]; then
+              arguments+=(--notes-file "${notes}")
+            else
+              arguments+=(--generate-notes)
+            fi
             if [ "${RELEASE_CHANNEL}" = "rc" ]; then
               arguments+=(--prerelease --latest=false)
             else

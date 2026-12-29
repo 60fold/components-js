@@ -1,8 +1,9 @@
 # Changelog
 
-## 1.0.4 (unreleased)
+## 1.0.4 (2026-12-29)
 
-Changes since 1.0.3. No changes to public API signatures.
+[Release notes and benchmarks](docs/releases/1.0.4.md) · Changes since 1.0.3.
+No changes to public API signatures.
 
 ### Fixes
 
@@ -56,8 +57,8 @@ Changes since 1.0.3. No changes to public API signatures.
 - Refresh the local MCP catalog and clarify the ordered X input expected by Line.
 - Give omitted Line source files stable names in production source maps so
   Vite consumers no longer report missing files from the build workspace.
-- Allow up to six minutes for a published package to appear in the registry
-  before the release workflow fails. The workflow never retries publication.
+- Allow up to six minutes for a published package to appear in the registry.
+  Checking for propagation never repeats an accepted publish.
 
 ## 1.0.3 (2026-12-12)
 

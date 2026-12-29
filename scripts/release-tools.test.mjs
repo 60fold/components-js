@@ -206,6 +206,12 @@ test("the public release workflow supports selected and resumable suite releases
   assert.match(publishStep, /waiting before one safe retry/u);
   assert.ok(githubReleaseStep, "release workflow contains the GitHub release step");
   assert.match(githubReleaseStep, /Skipping existing GitHub release/u);
+  for (const step of [packStep, githubReleaseStep]) {
+    assert.ok(step.includes('notes="docs/releases/${RELEASE_VERSION}.md"'));
+  }
+  assert.ok(packStep.includes('cat "${notes}" >> "${package_dir}/README.md"'));
+  assert.ok(githubReleaseStep.includes('--notes-file "${notes}"'));
+  assert.match(githubReleaseStep, /--generate-notes/u);
 });
 
 test("the dogfood release disables pnpm dependency revalidation after suite stamping", async () => {
