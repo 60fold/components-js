@@ -113,6 +113,7 @@ export const SixtyfoldLineChart = defineComponent({
           if (props.data && props.data !== appliedData) {
             installLineData(instance, props.data, props.dataUpdateOptions);
             appliedData = props.data;
+            appliedViewport = undefined;
           }
           if (props.appearance && props.appearance !== appliedAppearance) {
             instance.updateAppearance(props.appearance);

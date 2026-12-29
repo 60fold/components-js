@@ -204,6 +204,11 @@ describe("SixtyfoldStockChartComponent", () => {
     );
     expect(applied).toHaveLength(3);
     expect(applied.every((call) => call.inBatch)).toBe(true);
+
+    component.data = ohlcv();
+    component.ngOnChanges({});
+    expect(chart.callsTo("setViewport")).toHaveLength(2);
+    expect(chart.callsTo("updateAppearance")).toHaveLength(1);
   });
 
   it("collects stats only when the output is observed", () => {

@@ -125,6 +125,18 @@ describe.each(["line", "stock"] as const)("React Activity %s chart lifecycle", (
     <Activity mode={mode}>{renderChart(kind, props)}</Activity>
   );
 
+  it("reapplies a stable viewport only when a new dataset resets the range", async () => {
+    const viewport = { xMin: 0, xMax: 1 };
+    await render(renderChart(kind, { viewport }));
+    const chart = getChart();
+    await act(async () => chart.becomeReady());
+    const data = createData(kind);
+    await render(renderChart(kind, { data, viewport }));
+    await render(renderChart(kind, { data, viewport, appearance: { grid: { color: "#333333" } } }));
+    expect(chart.callsTo("setData")).toHaveLength(1);
+    expect(chart.callsTo("setViewport").map((call) => call.args[0])).toEqual([viewport, viewport]);
+  });
+
   it("retains its chart and canvas across repeated hide/show without replaying transferred data", async () => {
     const data = createData(kind);
     const onReady = vi.fn();

@@ -181,7 +181,8 @@ describe("SixtyfoldStockChart", () => {
 
   it("installs a dataset once when it arrives before the chart is ready", async () => {
     const [data, setData] = createSignal<ReturnType<typeof ohlcv> | undefined>();
-    dispose = render(() => <SixtyfoldStockChart data={data()} />, container);
+    const viewport = { xMin: 0, xMax: 1 };
+    dispose = render(() => <SixtyfoldStockChart data={data()} viewport={viewport} />, container);
     const chart = lastChart(FakeStockChart);
     const next = ohlcv();
 
@@ -192,6 +193,9 @@ describe("SixtyfoldStockChart", () => {
 
     expect(chart.callsTo("setData")).toHaveLength(1);
     expect(chart.callsTo("setData")[0]?.args[0]).toBe(next);
+
+    setData(ohlcv());
+    expect(chart.callsTo("setViewport")).toHaveLength(2);
   });
 
   it("batches data, appearance, and viewport updates", async () => {

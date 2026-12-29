@@ -95,6 +95,7 @@
         if (nextData && nextData !== appliedData) {
           installLineData(instance, nextData, nextDataUpdateOptions);
           appliedData = nextData;
+          appliedViewport = undefined;
         }
         if (nextAppearance && nextAppearance !== appliedAppearance) {
           instance.updateAppearance(nextAppearance);
