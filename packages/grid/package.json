@@ -1,6 +1,6 @@
 {
   "name": "@sixtyfold/grid",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "Worker-first Canvas2D data grid for large typed-column datasets.",
   "license": "MIT",

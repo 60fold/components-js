@@ -1,8 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.0.4 (unreleased)
 
-Changes since 1.0.3. No public API changes.
+Changes since 1.0.3. No changes to public API signatures.
+
+### Fixes
+
+- Keep off-screen extrema out of Line auto-scaling at partial bucket edges,
+  including range series and wrapped streams.
+- Apply viewport updates against replacement data in both rendering modes.
+  Reapply a controlled viewport when any framework adapter replaces its data.
+- Refresh tooltip values under a stationary pointer when the series changes.
+  Reset the preview, viewport, and sample counts when starting a new stream.
+- Honor axis formats on compressed Stock time scales. Format calendar
+  boundaries in the requested time zone and handle pre-epoch milliseconds.
+- Keep valid volume in Stock aggregates with missing volume samples. Handle
+  empty CSV input, whitespace-only rows, and empty batches correctly.
+- Prevent stale overlay downloads from overwriting newer appearance settings.
+  Clean up failed worker initialization and handle falsy renderer errors.
+- Render a complete static chart in SSR even when animation is requested.
 
 ### Performance
 
@@ -19,6 +35,10 @@ Changes since 1.0.3. No public API changes.
   search column boundaries once for all series that share the X column.
 - Reuse number and date formatters for Core price, volume, and tooltip-title
   labels instead of constructing one per label.
+- Track Stock streaming price bounds incrementally and avoid copying a
+  contiguous history before it wraps. Reduce work per aggregated candle.
+- Stop idle frame loops, avoid duplicate frames on resize and SSR, and wake
+  an idle chart when performance statistics are enabled.
 - Stroke long opaque Line series in pieces of 64 segments that share their end
   vertices, which Canvas2D rasterizes faster than one long stroke. Anti-aliasing
   where two pieces meet can differ slightly from a single stroke; translucent
@@ -26,8 +46,11 @@ Changes since 1.0.3. No public API changes.
 
 ### Developer tooling
 
-- Raise the Line package and browser-runtime gzip budgets for the reviewed
-  growth above. A clean initial worker-mode Line consumer grows by about 2.5 kB.
+- Adjust the Line package and browser-runtime gzip budgets for the additional
+  streaming and presentation logic.
+- Refresh the local MCP catalog and clarify the ordered X input expected by Line.
+- Allow up to six minutes for a published package to appear in the registry
+  before the release workflow fails. The workflow never retries publication.
 
 ## 1.0.3 (2026-12-12)
 
