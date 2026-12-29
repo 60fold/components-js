@@ -62,6 +62,24 @@ describe("primary canvas context lifetime", () => {
     expect(getContext).toHaveBeenCalledExactlyOnceWith("2d", { alpha: false });
   });
 
+  it("keeps unchanged backing dimensions and rescales a reused cache on zoom", () => {
+    const { state, canvas } = createInitializedState();
+    const cache = createTransferredCanvas();
+    state.cacheCanvas = cache.canvas;
+    state.cacheCtx = cache.context;
+    const write = vi.fn(Reflect.set);
+    state.canvas = new Proxy<OffscreenCanvas>(canvas, { set: write });
+
+    handleBaseMessage(state, "resize", { width: 1330, height: 581, dpr: 1 }, 10);
+    state.ensureCache();
+    expect(cache.setTransform).toHaveBeenLastCalledWith(1, 0, 0, 1, 0, 0);
+    expect(write).not.toHaveBeenCalled();
+
+    handleBaseMessage(state, "resize", { width: 960, height: 581, dpr: 1 }, 10);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(canvas.width).toBe(960);
+  });
+
   it("still discards disposable caches and finishes interrupted animations", () => {
     const { state, context } = createInitializedState();
     const plotCache = createTransferredCanvas();

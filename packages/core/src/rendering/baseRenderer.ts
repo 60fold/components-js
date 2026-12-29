@@ -3735,9 +3735,14 @@ export function handleBaseMessage(
         // Floor the backing-store size. Browsers coerce canvas.width/height to
         // an integer (truncating) anyway; flooring here keeps node-canvas (SSR)
         // consistent with both the browser and the SSR pre-size.
-        state.canvas.width = Math.floor((data.width as number) * state.dpr);
-        state.canvas.height = Math.floor((data.height as number) * state.dpr);
+        const width = Math.floor((data.width as number) * state.dpr);
+        const height = Math.floor((data.height as number) * state.dpr);
+        // Even a same-value assignment resets the backing store.
+        if (state.canvas.width !== width) state.canvas.width = width;
+        if (state.canvas.height !== height) state.canvas.height = height;
         state.ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+        // Browser zoom can change DPR while leaving the backing size unchanged.
+        state.cacheCtx?.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
         state.updateDimensions();
         state.cacheValid = false;
         state.rangePreviewValid = false;

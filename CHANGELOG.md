@@ -14,6 +14,8 @@ Changes since 1.0.3. No changes to public API signatures.
   Reset the preview, viewport, and sample counts when starting a new stream.
 - Honor axis formats on compressed Stock time scales. Format calendar
   boundaries in the requested time zone and handle pre-epoch milliseconds.
+- Rescale cached plots when browser zoom changes the pixel ratio without
+  changing the physical canvas size. Avoid resetting unchanged dimensions.
 - Keep valid volume in Stock aggregates with missing volume samples. Handle
   empty CSV input, whitespace-only rows, and empty batches correctly.
 - Prevent stale overlay downloads from overwriting newer appearance settings.
