@@ -316,13 +316,13 @@ jobs:
           const packageUrl = `https://registry.npmjs.org/${encodeURIComponent(packageName)}`;
           const versionUrl = `${packageUrl}/${encodeURIComponent(version)}`;
 
-          for (let attempt = 1; attempt <= 12; attempt += 1) {
+          // npm can accept a publish several minutes before both endpoints agree.
+          const options = { headers: { "cache-control": "no-cache" }, redirect: "error" };
+          for (let attempt = 0; attempt <= 36; attempt += 1) {
+            if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 10_000));
             const [versionResponse, packageResponse] = await Promise.all([
-              fetch(versionUrl, { redirect: "error" }),
-              fetch(`${packageUrl}?release_check=${Date.now()}`, {
-                headers: { "cache-control": "no-cache" },
-                redirect: "error",
-              }),
+              fetch(versionUrl, options),
+              fetch(`${packageUrl}?release_check=${Date.now()}`, options),
             ]);
             if (versionResponse.ok && packageResponse.ok) {
               const [metadata, packument] = await Promise.all([
@@ -344,10 +344,9 @@ jobs:
                   `${versionResponse.status}/${packageResponse.status}.`,
               );
             }
-            await new Promise((resolve) => setTimeout(resolve, 10_000));
           }
           throw new Error(
-            `npm did not expose ${packageName}@${version} on ${tag} within two minutes.`,
+            `npm did not expose ${packageName}@${version} on ${tag} within six minutes.`,
           );
           NODE
           }

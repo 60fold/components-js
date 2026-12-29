@@ -200,6 +200,8 @@ test("the public release workflow supports selected and resumable suite releases
     /packages=\(core line stock themes ssr react vue angular svelte solid mcp\)/u,
   );
   assert.match(publishStep, /Skipping existing/u);
+  assert.match(publishStep, /attempt <= 36/u, "allow six minutes for npm propagation");
+  assert.match(publishStep, /packument\["dist-tags"\]\?\.\[tag\] === version/u);
   assert.match(publishStep, /grep -q ["']E409["']/u);
   assert.match(publishStep, /waiting before one safe retry/u);
   assert.ok(githubReleaseStep, "release workflow contains the GitHub release step");
