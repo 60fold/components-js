@@ -1946,28 +1946,27 @@ export function resetAnimated(state: WorkerState, timestamp: number): void {
   };
 }
 
-// Set viewport range (instant). Supports partial updates — omit xMin or xMax
-// to keep the current value (used for single-handle drags).
 export function setViewportRange(
   state: WorkerState,
   xMin: number | undefined,
   xMax: number | undefined,
   minRange: number,
+  animated = false,
 ): void {
-  const newXMin =
-    xMin !== undefined
-      ? Math.max(state.dataBounds.xMin, Math.min(state.dataBounds.xMax, xMin))
-      : state.viewport.xMin;
-  const newXMax =
-    xMax !== undefined
-      ? Math.max(state.dataBounds.xMin, Math.min(state.dataBounds.xMax, xMax))
-      : state.viewport.xMax;
-
-  // Ensure min < max (safety net for handle crossover)
-  const lo = Math.min(newXMin, newXMax);
-  const hi = Math.max(newXMin, newXMax);
-
+  // Partial updates compose against the last accepted target, even mid-animation.
+  const current = state.viewportAnimation.active
+    ? state.viewportAnimation.toViewport
+    : state.viewport;
+  const left = xMin ?? current.xMin;
+  const right = xMax ?? current.xMax;
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return;
+  const lo = Math.max(state.dataBounds.xMin, Math.min(left, right));
+  const hi = Math.min(state.dataBounds.xMax, Math.max(left, right));
   if (hi - lo < minRange) return;
+  if (animated) {
+    setViewportRangeAnimated(state, lo, hi, minRange, performance.now());
+    return;
+  }
 
   state.viewport.xMin = lo;
   state.viewport.xMax = hi;
@@ -3847,23 +3846,15 @@ export function handleBaseMessage(
       return true;
 
     case "setViewportRange":
+    case "setViewportRangeAnimated":
       setViewportRange(
         state,
         data.xMin as number | undefined,
         data.xMax as number | undefined,
         minRange,
+        type === "setViewportRangeAnimated",
       );
-      gridSnapStates.add(state);
-      return true;
-
-    case "setViewportRangeAnimated":
-      setViewportRangeAnimated(
-        state,
-        data.xMin as number,
-        data.xMax as number,
-        minRange,
-        performance.now(),
-      );
+      if (type === "setViewportRange") gridSnapStates.add(state);
       return true;
 
     case "setSelection":

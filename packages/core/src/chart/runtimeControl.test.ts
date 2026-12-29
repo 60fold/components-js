@@ -691,7 +691,8 @@ describe("Runtime Control API", () => {
       const msg = messages.find((m) => m.type === "setViewportRangeAnimated");
       expect(msg).toBeDefined();
       expect(msg!.xMin).toBe(100);
-      expect(msg!.xMax).toBe(500);
+      expect(msg!.xMax).toBeUndefined();
+      expect(chart.getViewport()).toEqual({ xMin: 100, xMax: 500 });
       chart.destroy();
     });
   });
@@ -720,7 +721,7 @@ describe("Runtime Control API", () => {
       chart.destroy();
     });
 
-    it("sends clamped bounds for full instant viewport updates", () => {
+    it("predicts clamped bounds locally while forwarding the full request to the renderer", () => {
       const { chart, messages } = setup({ animated: false });
       chart.setDataBounds({ xMin: 0, xMax: 1000 });
       messages.length = 0;
@@ -729,8 +730,9 @@ describe("Runtime Control API", () => {
 
       const msg = messages.find((m) => m.type === "setViewportRange");
       expect(msg).toBeDefined();
-      expect(msg!.xMin).toBe(0);
-      expect(msg!.xMax).toBe(1000);
+      expect(msg!.xMin).toBe(-500);
+      expect(msg!.xMax).toBe(2000);
+      expect(chart.getViewport()).toEqual({ xMin: 0, xMax: 1000 });
       chart.destroy();
     });
 
@@ -764,8 +766,8 @@ describe("Runtime Control API", () => {
       const msg = messages.find((m) => m.type === "setViewportRangeAnimated");
       expect(msg).toBeDefined();
       expect(msg!.xMin).toBe(200);
-      // xMax should be resolved from lastKnownViewport, not undefined
-      expect(msg!.xMax).toBe(500);
+      expect(msg!.xMax).toBeUndefined();
+      expect(chart.getViewport()).toEqual({ xMin: 200, xMax: 500 });
       chart.destroy();
     });
 
@@ -778,8 +780,9 @@ describe("Runtime Control API", () => {
 
       const msg = messages.find((m) => m.type === "setViewportRangeAnimated");
       expect(msg).toBeDefined();
-      expect(msg!.xMin).toBe(100);
+      expect(msg!.xMin).toBeUndefined();
       expect(msg!.xMax).toBe(300);
+      expect(chart.getViewport()).toEqual({ xMin: 100, xMax: 300 });
       chart.destroy();
     });
 

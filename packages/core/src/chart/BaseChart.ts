@@ -2698,13 +2698,17 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
     if (this.destroyed) return;
     this.flushViewportInputs();
     const animated = options?.animated ?? this.animated;
-    const resolvedXMin = viewport.xMin ?? this.lastKnownViewport.xMin;
-    const resolvedXMax = viewport.xMax ?? this.lastKnownViewport.xMax;
+    const { xMin, xMax } = viewport;
+    if (
+      (xMin !== undefined && !Number.isFinite(xMin)) ||
+      (xMax !== undefined && !Number.isFinite(xMax))
+    )
+      return;
 
-    // Clamp to data bounds (mirrors renderer logic in baseRenderer.ts).
-    // The renderer also rejects ranges below a chart-specific minRange
-    // (e.g. 10 for line, 1 hour for stock). We skip the local update
-    // when the clamped range collapses so getViewport() doesn't diverge.
+    // Predict getViewport() locally, but let the renderer apply the original
+    // request after any pending data installs, stream appends or range changes.
+    const resolvedXMin = xMin ?? this.lastKnownViewport.xMin;
+    const resolvedXMax = xMax ?? this.lastKnownViewport.xMax;
     const db = this.dataBounds;
     const clampedMin = Math.max(db.xMin, Math.min(db.xMax, resolvedXMin));
     const clampedMax = Math.max(db.xMin, Math.min(db.xMax, resolvedXMax));
@@ -2717,26 +2721,11 @@ export abstract class BaseChart<TOptions extends object = BaseChartOptions> {
       this.lastKnownViewport = { xMin: lo, xMax: hi };
     }
 
-    if (animated) {
-      this.postMessageBatched({
-        type: "setViewportRangeAnimated",
-        xMin: lo,
-        xMax: hi,
-      });
-    } else {
-      const hasXMin = hasOwn(viewport, "xMin");
-      const hasXMax = hasOwn(viewport, "xMax");
-      const shouldSendResolvedRange = hasXMin && hasXMax && this.hasDataBounds;
-      // Instant path supports partial updates natively. Preserve that behavior
-      // for omitted fields, but send the locally resolved/clamped range when
-      // both bounds are present and data bounds are known so getViewport() and
-      // the renderer agree.
-      this.postMessageBatched({
-        type: "setViewportRange",
-        xMin: shouldSendResolvedRange ? lo : viewport.xMin,
-        xMax: shouldSendResolvedRange ? hi : viewport.xMax,
-      });
-    }
+    this.postMessageBatched({
+      type: animated ? "setViewportRangeAnimated" : "setViewportRange",
+      xMin,
+      xMax,
+    });
   }
 
   /** Reset the viewport to the full data extent. */
